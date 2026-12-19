@@ -96,7 +96,7 @@ The system defines three privilege tiers:
 - To monitor server health without waking it, the dashboard queries Fly.io's control plane:
   `GET https://api.machines.dev/v1/apps/{app_name}/machines` with `Authorization: Bearer <FLY_API_TOKEN>`.
 - The Machines API queries Fly's control plane directly and **never sends traffic through Fly Proxy or to the VM**, allowing real-time status checks (`awake`, `sleeping`, `transitioning`, `down`, `unconfigured`) with **zero wake-ups**.
-- **Lifecycle & Initial Loading State**: The client status store (`server-status-store.svelte.ts`) initializes with status `'loading'`, displaying a neutral loading indicator (`LOADING...`) in the header rather than flashing false `VM OFFLINE` alerts while awaiting external signals. When Fly responds, the badge updates dynamically to `VM AWAKE`, `STANDBY (0/15m)`, `STARTING...`, or `UNCONFIGURED`. If Fly Machines API fails to respond within the 5-second timeout window or reports a down/failed state, it transitions cleanly to `VM OFFLINE`.
+- **Lifecycle & Initial Loading State**: The client status store (`server-status-store.svelte.ts`) initializes with status `'loading'`, displaying a neutral loading indicator (`Checking`) in the header rather than flashing false `Offline` alerts while awaiting external signals. When Fly responds, the status pill updates dynamically to `Awake`, `Standby`, `Starting`, or `Unconfigured` with a static `6px` semantic dot and lowercase Fly region tag. If Fly Machines API fails to respond within the 5-second timeout window or reports a down/failed state, it transitions cleanly to `Offline`.
 
 ### 3.2 Server Sleep Interlock UX
 - If the server is in standby (`sleeping`), the Database Tables and Custom Query pages do **not** auto-fetch on mount.
@@ -138,52 +138,53 @@ The system defines three privilege tiers:
 
 ## 5. UI Architecture & Design System
 
-The Admin Dashboard is built with a dual-theme design system: **Cyber-Industrial Mission Control** (Dark) and **Tactical Blueprint / High-Precision Telemetry Lab** (Light). Both themes maintain high information density, strict typographic hierarchy, and tactile telemetry aesthetics without generic washed-out grays.
+The Admin Dashboard uses a restrained dual-theme graphite system — **Graphite Paper** (Light) and **Graphite Instrument** (Dark) — with neutral layered surfaces, hairline borders, and a single signal cobalt accent.
 
 ### 5.1 Theme Engine & Mode Switching
 - **Mode Management (`mode-watcher`)**: Built with `mode-watcher` (official Svelte 5 theme manager from `@svecosystem`). Injected at the root in `src/routes/+layout.svelte` via `<ModeWatcher defaultMode="dark" track={true} />`.
-- **Zero-FOUC Guarantee**: Applies theme class directly to the document head before render, preventing flash of unstyled content. Persists admin preference in `localStorage` under `mode-watcher-mode`.
-- **Tailwind CSS v4 Compatibility**: Configured in `src/routes/layout.css` using the `@custom-variant dark (&:where(.dark, .dark *));` directive, synchronizing Tailwind v4 with `mode-watcher`'s HTML class toggling.
-- **Interactive Switcher (`ThemeToggle.svelte`)**: A segmented, tactile toggle button mounted in both the authenticated `TelemetryHeader` and the unauthenticated `/login` page. Uses CSS-driven visibility toggling (`:global(.dark)`) rather than client-side JS conditional rendering (`{#if mode.current === 'dark'}`), ensuring the active icon/label instantly matches the head-injected theme class on first paint without hydration flicker.
+- **Zero-FOUC Guarantee**: Applies theme class directly to the document head before render and declares `<meta name="color-scheme" content="light dark" />` in `src/app.html` to prevent flashes of un-themed content. Persists admin preference in `localStorage` under `mode-watcher-mode`.
+- **Tailwind CSS v4 Compatibility**: Configured in `src/routes/layout.css` using `@custom-variant dark (&:where(.dark, .dark *));`, synchronizing Tailwind v4 with `mode-watcher`'s HTML class toggling.
+- **Interactive Switcher (`ThemeToggle.svelte`)**: A compact icon toggle button (`32×32`) mounted in both `TelemetryHeader` and `/login`. Uses CSS-driven visibility toggling (`:global(.dark)`) so the active icon matches the document theme class on first paint without hydration flicker.
 
 ### 5.2 Layout & Navigation Hierarchy
-- **Left Sidebar Rail (`Navbar.svelte`)**: Fixed 64-width navigation bar (`bg-white dark:bg-[#0e1117]`, border `border-[#d2d7e2] dark:border-[#252b3b]`) with operational pulse indicator and categorized links:
-  - **Telemetry**: `Overview` (`/`), `Action Stream` (`/actions`).
-  - **Support**: `Issue Queue` (`/issues`, `RO` lock chip for read-only admins).
-  - **Storage Engine**: `Tables & Rows` (`/database`), `SQL Workspace` (`/database/query`).
-  - **Governance**: `Admin Access` (`/admins`, locked for non-superadmins), `Settings` (`/settings`).
-  - **Mobile Support**: Off-canvas sliding drawer with adaptive backdrop overlay for viewports `< 1024px`.
-- **Top Diagnostics Header (`TelemetryHeader.svelte`)**: Sticky 14-height bar (`bg-white/80 dark:bg-[#0e1117]/80 backdrop-blur-md`, border `border-[#d2d7e2] dark:border-[#252b3b]`):
-  - Safe Fly.io VM status indicator (`awake`, `sleeping`, `transitioning`, `loading`, `unconfigured`, `down`) with non-waking Machines API refresh button.
-  - Theme mode toggle button (`ThemeToggle.svelte`).
-  - Authenticated user email and role badge (`SUPERADMIN` in lime, `READ & WRITE` in cyan, `READ ONLY` in amber).
-  - Secure disconnect session termination action.
-- **Main Operations Viewport**: High-density workspace rendered inside an overflow scroll container with custom adaptive hairline scrollbars and technical background grids (`.bg-tech-grid`).
+- **Left Sidebar Rail (`Navbar.svelte`)**: Fixed `w-64` (`256px`) navigation rail (`bg-[var(--color-sidebar)]`, border `border-[var(--color-border)]`) with flat `BrandMark`, consolidated 5-item navigation, and an account footer (email, role label, and `Sign out` link):
+  - **Observe**: `Overview` (`/`), `Activity` (`/actions`), `Issues` (`/issues`, quiet `RO` label for read-only admins).
+  - **System**: `Database` (`/database` — tabbed workspace covering `Tables` and `SQL console` at `/database/query`, plus table inspector `/database/[table]` with an inline table switcher), `Settings` (`/settings` — retention, manual cleanup, and superadmin `Admin access` section at `#access`).
+  - **Legacy Route Consolidation**: `/admins` redirects superadmins to `/settings#access` and non-superadmins to `/` (route guards in `hooks.server.ts` remain enforced on `/admins` and `/api/admins`).
+  - **Mobile Support**: Off-canvas sliding drawer with backdrop overlay for viewports `< 1024px`.
+- **Top Header (`TelemetryHeader.svelte`)**: Sticky `h-14` bar (`bg-[var(--color-canvas)]/90 backdrop-blur-sm`, border `border-[var(--color-border)]`):
+  - Mobile menu trigger and current section breadcrumb on the left.
+  - Non-waking Fly.io VM status pill (`Awake`, `Standby`, `Starting`, `Checking`, `Unconfigured`, `Offline`) with static semantic dot, optional region tag, and manual recheck button.
+  - Compact `ThemeToggle.svelte`.
+- **Main Operations Viewport**: Fluid scroll container capped at `max-w-[1440px]` with `px-4 py-6 sm:px-8 sm:py-8` padding and standard thin scrollbars (`scrollbar-width: thin`, `scrollbar-color`, with legacy WebKit fallback inside `@supports not (scrollbar-color: auto)`).
 
 ### 5.3 Design Tokens & Aesthetic Modes
 
-| Token Category | Dark Mode ("Mission Control") | Light Mode ("Tactical Blueprint") |
+| Token Category | Dark Mode ("Graphite Instrument") | Light Mode ("Graphite Paper") |
 | :--- | :--- | :--- |
-| **Canvas Background** | Deep Cyber-Black (`#0a0b0e`) | Warm Drafting Paper (`#f4f5f8`) |
-| **Panels & Cards** | Deep Space (`#12151d`) | Surgical White (`#ffffff`) |
-| **Inset Surfaces** | Inset Well (`#181c26`) | Inset Tint (`#f0f2f6`) |
-| **Table & Modal Headers** | Header Dark (`#151922`) | Header Blueprint (`#f8fafc` / `#eef2f7`) |
-| **Structural Borders** | Slate Gridline (`#252b3b`) | Blueprint Border (`#d2d7e2`) |
-| **Primary Typography** | Crisp Off-White (`#f1f5f9` / `#ffffff`) | Deep Drafting Ink (`#090d16`) |
-| **Muted Typography** | Cool Gray (`#94a3b8` / `#64748b`) | Engineering Slate (`#475569` / `#64748b`) |
-| **Primary Accent (Volt)** | Neon Volt (`#d4ff32`) with `#090d16` text | Tactical Volt (`#ccf600`) with `#090d16` text, solid border & hard drafting shadow |
-| **Background Grid** | 24px Radar Grid (`rgba(255,255,255,0.02)`) | 24px Millimeter Drafting Grid (`rgba(0,0,0,0.035)`) |
+| **Sidebar Surface** | `#0d0d0f` | `#f4f4f6` |
+| **Canvas Background** | `#121215` | `#fafafa` |
+| **Card / Surface** | `#18181c` | `#ffffff` |
+| **Raised Surface** | `#222227` | `#f2f2f5` |
+| **Hairline Border** | `rgba(237, 237, 240, 0.08)` | `rgba(20, 20, 23, 0.09)` |
+| **Primary Typography** | `#ededf0` | `#141417` |
+| **Secondary / Muted Text** | `#a1a1aa` / `#7e7e88` | `#52525b` / `#71717a` |
+| **Accent (Signal Cobalt)** | `#5b9cf6` | `#1d5bd6` |
+| **Primary Button** | `#ededf0` fill / `#121215` text | `#141417` fill / `#fafafa` text |
+| **Semantic Status** | Positive `#4cc38a`, Warning `#e5a93c`, Negative `#e55353` | Positive `#15803d`, Warning `#b45309`, Negative `#dc2626` |
 
 #### Typography Stack
-- Display Font: `Bricolage Grotesque` (bold uppercase headers, branding, section badges).
-- Body Font: `Geist` (clean modern sans for tabular data and general UI).
-- Monospace Font: `JetBrains Mono` (SQL editor, JSON payloads, metrics, timestamps, and row tables).
+- Interface Font: `Geist` (`400`, `500`, `600`) in sentence case with `tabular-nums` for figures.
+- Monospace Font: `JetBrains Mono` (`400`, `500`) for SQL, JSON payloads, table names, timestamps, and numeric metadata.
 
 ### 5.4 Reusable Primitives
-- `Badge.svelte`: Semantic status badges supporting `lime`, `amber`, `emerald`, `crimson`, `slate`, and `cyan`. Colors are tuned with distinct light-mode washes and high-contrast ink text to guarantee WCAG AA readability.
-- `ThemeToggle.svelte`: Tactile toggle switch for changing between Dark and Light color schemes with smooth SVG icon transitions.
-- `Modal.svelte`: Accessible dialog overlay with Esc key handling, backdrop blur, adaptive card backgrounds, and technical header with volt accent dot.
-- `ServerInterlockModal.svelte`: Specialized Scale-to-Zero warning dialog preventing unintentional cold boots of the Fly.io microVM, styled with industrial hazard stripes and tactile confirmation buttons.
+- `BrandMark.svelte`: Flat `20×20` 2×2 timetable grid SVG mark with one accent cell.
+- `Badge.svelte`: Sentence-case semantic badges supporting `lime` (mapped to the cobalt accent), `amber`, `emerald`, `crimson`, `slate`, `cyan`, and `violet`, with an optional `6px` status dot.
+- `ThemeToggle.svelte`: Compact icon button toggling Light/Dark color schemes via `mode-watcher`.
+- `Modal.svelte`: Built on the native `<dialog>` element opened via `showModal()` with `closedby="any"` light-dismiss (plus pointer-bounds fallback), native Escape handling, `overscroll-behavior: contain`, and consistent level-1 modal heading.
+- `ServerInterlockModal.svelte`: Built on `Modal.svelte` to guard against unintentional cold boots of the Fly.io microVM (`Keep sleeping` focused by default).
+- `ActivityChart.svelte`: SVG hourly event volume bar chart derived from `/api/actions?limit=200` with muted horizontal gridlines, peak/hover accent highlight, error top-cap indicator, keyboard-accessible bar tooltips, and a ranked category share strip.
+- `DatabaseHeader.svelte`: Shared `Database` page header with `Tables` and `SQL console` navigation tabs.
 
 ### 5.5 Issue Queue
 

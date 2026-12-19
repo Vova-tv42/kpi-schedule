@@ -1,17 +1,17 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { goto } from '$app/navigation';
 	import { onMount } from 'svelte';
 	import Modal from '$lib/components/Modal.svelte';
 	import {
 		ArrowLeft,
+		ArrowUp,
+		ArrowDown,
 		RefreshCw,
-		Edit2,
+		Pencil,
 		ChevronLeft,
 		ChevronRight,
-		Save,
-		Key,
-		Database,
-		AlertCircle
+		Key
 	} from 'lucide-svelte';
 
 	interface ColumnInfo {
@@ -23,15 +23,21 @@
 
 	interface TableData {
 		columns: ColumnInfo[];
-		rows: Record<string, any>[];
+		rows: Record<string, unknown>[];
 		total: number;
 		limit: number;
 		offset: number;
 	}
 
-	const tableName = $derived(page.params.table);
+	interface TableMeta {
+		name: string;
+		row_count: number;
+	}
+
+	const tableName = $derived(page.params.table ?? '');
 	const user = $derived(page.data.user);
 
+	let allTables = $state<TableMeta[]>([]);
 	let data = $state<TableData | null>(null);
 	let isLoading = $state<boolean>(true);
 	let error = $state<string | null>(null);
@@ -40,9 +46,8 @@
 	let sortBy = $state<string>('');
 	let sortOrder = $state<'asc' | 'desc'>('asc');
 
-	// Row Editing State
-	let editingRow = $state<Record<string, any> | null>(null);
-	let editUpdates = $state<Record<string, any>>({});
+	let editingRow = $state<Record<string, unknown> | null>(null);
+	let editUpdates = $state<Record<string, string | number | boolean | null>>({});
 	let isSaving = $state<boolean>(false);
 	let saveError = $state<string | null>(null);
 
@@ -55,7 +60,24 @@
 		return null;
 	});
 
-	async function loadTable() {
+	const queryLink = $derived(
+		`/database/query?sql=${encodeURIComponent(`SELECT * FROM ${tableName} LIMIT 50;`)}`
+	);
+
+	async function loadTableList() {
+		try {
+			const res = await fetch('/api/main-db/tables');
+			if (res.ok) {
+				const json = await res.json();
+				allTables = json.tables || [];
+			}
+		} catch {
+			// Table switcher stays minimal if list fetch fails
+		}
+	}
+
+	async function loadTable(target = tableName) {
+		if (!target) return;
 		isLoading = true;
 		error = null;
 		try {
@@ -68,19 +90,36 @@
 				queryParams.set('sort_order', sortOrder);
 			}
 
-			const res = await fetch(`/api/main-db/tables/${tableName}?${queryParams.toString()}`);
+			const res = await fetch(`/api/main-db/tables/${target}?${queryParams.toString()}`);
 			if (res.ok) {
 				data = await res.json();
 			} else {
 				const err = await res.json().catch(() => null);
 				error = err?.error || `HTTP ${res.status}`;
 			}
-		} catch (err: any) {
-			error = err?.message || 'Failed to fetch table records';
+		} catch (err: unknown) {
+			error = err instanceof Error ? err.message : 'Failed to load table';
 		} finally {
 			isLoading = false;
 		}
 	}
+
+	let prevTable = '';
+	$effect(() => {
+		const current = tableName;
+		if (current && current !== prevTable) {
+			prevTable = current;
+			offset = 0;
+			sortBy = '';
+			sortOrder = 'asc';
+			data = null;
+			loadTable(current);
+		}
+	});
+
+	onMount(() => {
+		loadTableList();
+	});
 
 	function handleSort(columnName: string) {
 		if (sortBy === columnName) {
@@ -93,10 +132,14 @@
 		loadTable();
 	}
 
-	function startEdit(row: Record<string, any>) {
+	function startEdit(row: Record<string, unknown>) {
 		if (user?.role === 'read-only' || hasCompositePk || !primaryKeyCol) return;
 		editingRow = row;
-		editUpdates = { ...row };
+		const next: Record<string, string | number | boolean | null> = {};
+		for (const [k, v] of Object.entries(row)) {
+			next[k] = v === undefined ? null : (v as string | number | boolean | null);
+		}
+		editUpdates = next;
 		saveError = null;
 	}
 
@@ -114,16 +157,17 @@
 		const pkCol = primaryKeyCol;
 		const pkVal = editingRow[pkCol];
 
-		// Only include changed fields
-		const updates: Record<string, any> = {};
+		const updates: Record<string, unknown> = {};
 		for (const col of data.columns) {
 			if (col.name === pkCol) continue;
 
 			const originalVal = editingRow[col.name];
 			const currentVal = editUpdates[col.name];
 
-			// If original was null and input is empty string, keep null (prevent unintended overwrite)
-			if (originalVal === null && (currentVal === '' || currentVal === null || currentVal === undefined)) {
+			if (
+				originalVal === null &&
+				(currentVal === '' || currentVal === null || currentVal === undefined)
+			) {
 				continue;
 			}
 
@@ -154,52 +198,74 @@
 				loadTable();
 			} else {
 				const err = await res.json().catch(() => null);
-				saveError = err?.message || `Failed to update row (HTTP ${res.status})`;
+				saveError = err?.message || `HTTP ${res.status}`;
 			}
-		} catch (err: any) {
-			saveError = err?.message || 'Network error updating row';
+		} catch (err: unknown) {
+			saveError = err instanceof Error ? err.message : 'Failed to update row';
 		} finally {
 			isSaving = false;
 		}
 	}
-
-	onMount(() => {
-		loadTable();
-	});
 </script>
 
 <svelte:head>
-	<title>KPI Schedule | Table: {tableName}</title>
+	<title>{tableName} · Database · KPI Schedule Admin</title>
 </svelte:head>
 
-<div class="space-y-5">
-	<!-- Navigation & Actions Bar -->
-	<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-300 dark:border-[#252b3b] pb-4">
-		<div class="flex items-center gap-3">
+<div class="space-y-6 page-enter">
+	<!-- Header -->
+	<div class="flex flex-wrap items-end justify-between gap-4">
+		<div class="space-y-2 min-w-0">
 			<a
 				href="/database"
-				class="p-2 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-[#181c26] dark:hover:bg-[#252b3b] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9] rounded-xs transition-colors shadow-xs dark:shadow-none"
-				title="Back to tables list"
+				class="inline-flex items-center gap-1.5 text-sm text-[var(--color-fg-secondary)] hover:text-[var(--color-fg)] transition-colors duration-150"
 			>
-				<ArrowLeft size={16} />
+				<ArrowLeft size={15} strokeWidth={1.5} />
+				<span>Database</span>
 			</a>
-			<div>
-				<div class="text-[11px] font-mono uppercase tracking-widest text-emerald-700 dark:text-[#d4ff32] font-semibold">Table Inspector</div>
-				<h1 class="font-display font-extrabold text-2xl text-slate-950 dark:text-[#f1f5f9] tracking-tight flex items-center gap-2">
-					<Database size={20} class="text-emerald-600 dark:text-[#d4ff32]" />
-					<span>{tableName}</span>
-				</h1>
+
+			<div class="flex flex-wrap items-center gap-3">
+				{#if allTables.length > 0}
+					<select
+						value={tableName}
+						onchange={(e) => goto(`/database/${encodeURIComponent(e.currentTarget.value)}`)}
+						aria-label="Switch database table"
+						class="h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] font-mono text-sm font-medium text-[var(--color-fg)] focus:outline-none focus:border-[var(--color-accent)] cursor-pointer"
+					>
+						{#each allTables as tbl (tbl.name)}
+							<option value={tbl.name}>{tbl.name}</option>
+						{/each}
+					</select>
+				{:else}
+					<h1 class="font-mono text-xl font-medium text-[var(--color-fg)]">{tableName}</h1>
+				{/if}
+
+				{#if data}
+					<span class="font-mono text-xs text-[var(--color-fg-muted)] tabular-nums">
+						{data.total.toLocaleString()} {data.total === 1 ? 'row' : 'rows'}
+					</span>
+				{/if}
 			</div>
 		</div>
 
-		<div class="flex items-center gap-2 font-mono text-xs sm:text-sm">
+		<div class="flex items-center gap-2">
+			{#if user?.role !== 'read-only'}
+				<a
+					href={queryLink}
+					class="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] inline-flex items-center transition-colors duration-150"
+				>
+					Query
+				</a>
+			{/if}
+
 			<select
 				bind:value={limit}
 				onchange={() => {
 					offset = 0;
 					loadTable();
 				}}
-				class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] text-slate-900 dark:text-[#f1f5f9] px-3 py-1.5 rounded-xs focus:border-slate-600 dark:focus:border-[#d4ff32] focus:outline-none shadow-xs dark:shadow-none"
+				aria-label="Rows per page"
+				class="h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-[var(--color-fg)] focus:outline-none focus:border-[var(--color-accent)] cursor-pointer"
 			>
 				<option value={25}>25 rows</option>
 				<option value={50}>50 rows</option>
@@ -208,90 +274,88 @@
 			</select>
 
 			<button
-				onclick={loadTable}
+				type="button"
+				onclick={() => loadTable()}
 				disabled={isLoading}
-				class="p-2 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-[#181c26] dark:hover:bg-[#252b3b] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9] rounded-xs transition-colors cursor-pointer shadow-xs dark:shadow-none"
-				title="Reload table data"
+				aria-label="Refresh table"
+				class="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-[var(--color-fg)] transition-colors duration-150 cursor-pointer disabled:opacity-50"
 			>
-				<RefreshCw size={14} class={isLoading ? 'animate-spin text-emerald-600 dark:text-[#d4ff32]' : ''} />
+				<RefreshCw size={15} strokeWidth={1.5} class={isLoading ? 'animate-spin' : ''} />
 			</button>
 		</div>
 	</div>
 
-	<!-- Error Alert -->
 	{#if error}
-		<div class="p-3.5 border border-red-300 bg-red-100 text-red-900 dark:border-[#ef4444]/40 dark:bg-[#ef4444]/10 dark:text-[#fca5a5] text-xs font-mono rounded-xs">
-			<div class="font-bold uppercase mb-0.5">[Table Query Error]</div>
-			<div>{error}</div>
+		<div class="px-4 py-3 rounded-xl border border-[color-mix(in_srgb,var(--color-negative)_25%,transparent)] bg-[var(--color-negative-soft)] text-sm text-[var(--color-negative)]">
+			{error}
 		</div>
 	{/if}
 
-	<!-- Data Viewport -->
-	<div class="border border-slate-300 dark:border-[#252b3b] bg-white dark:bg-[#12151d] rounded-xs overflow-hidden shadow-xs dark:shadow-none">
+	<div class="rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)] overflow-hidden">
 		{#if isLoading && !data}
-			<div class="p-12 text-center text-slate-600 dark:text-[#94a3b8] font-mono text-sm">
-				<RefreshCw size={20} class="animate-spin text-emerald-600 dark:text-[#d4ff32] mx-auto mb-2" />
-				Loading live rows from SQLite persistent store...
-			</div>
+			<div class="py-16 text-center text-sm text-[var(--color-fg-muted)]">Loading rows…</div>
 		{:else if data}
-			<div class="overflow-x-auto">
-				<table class="w-full text-left text-xs sm:text-sm font-mono border-collapse">
-					<thead class="bg-slate-50 dark:bg-[#151922] border-b border-slate-300 dark:border-[#252b3b] text-xs uppercase text-slate-600 dark:text-[#94a3b8] tracking-wider">
-						<tr>
-							<th class="py-2.5 px-3 font-medium w-16 text-center">Edit</th>
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-region" tabindex="0" role="region" aria-label="Rows for {tableName}">
+				<table class="w-full text-left border-collapse">
+					<thead>
+						<tr class="border-b border-[var(--color-border)] bg-[var(--color-canvas)]/50 text-xs text-[var(--color-fg-muted)]">
+							<th class="py-2.5 px-4 font-medium w-14 text-center">Edit</th>
 							{#each data.columns as col (col.name)}
-								<th
-									class="py-2.5 px-4 font-medium cursor-pointer hover:text-emerald-800 dark:hover:text-[#d4ff32] transition-colors whitespace-nowrap"
-									onclick={() => handleSort(col.name)}
-								>
-									<div class="flex items-center gap-1.5">
+								<th class="py-2.5 px-4 font-medium whitespace-nowrap">
+									<button
+										type="button"
+										onclick={() => handleSort(col.name)}
+										class="inline-flex items-center gap-1.5 hover:text-[var(--color-fg)] transition-colors duration-150 cursor-pointer"
+									>
 										{#if col.primary_key}
-											<Key size={13} class="text-amber-500" />
+											<Key size={13} strokeWidth={1.5} class="text-[var(--color-warning)]" />
 										{/if}
-										<span>{col.name}</span>
+										<span class="font-mono">{col.name}</span>
 										{#if sortBy === col.name}
-											<span class="text-emerald-700 dark:text-[#d4ff32] font-bold">{sortOrder === 'asc' ? '▲' : '▼'}</span>
+											{#if sortOrder === 'asc'}
+												<ArrowUp size={13} strokeWidth={1.5} class="text-[var(--color-accent)]" />
+											{:else}
+												<ArrowDown size={13} strokeWidth={1.5} class="text-[var(--color-accent)]" />
+											{/if}
 										{/if}
-										<span class="text-[10px] text-slate-400 dark:text-[#64748b] font-normal">({col.type})</span>
-									</div>
+										<span class="font-mono text-[11px] opacity-70">{col.type}</span>
+									</button>
 								</th>
 							{/each}
 						</tr>
 					</thead>
-					<tbody class="divide-y divide-slate-200 dark:divide-[#252b3b]/60">
+					<tbody class="divide-y divide-[var(--color-border)] text-xs font-mono">
 						{#if data.rows.length === 0}
 							<tr>
-								<td colspan={data.columns.length + 1} class="py-10 text-center text-slate-500 dark:text-[#64748b] font-mono">
-									Table contains no rows.
+								<td colspan={data.columns.length + 1} class="py-12 text-center font-sans text-sm text-[var(--color-fg-muted)]">
+									Table has no rows
 								</td>
 							</tr>
 						{:else}
 							{#each data.rows as row, idx (idx)}
-								<tr class="hover:bg-slate-50 dark:hover:bg-[#181c26]/60 transition-colors">
-									<td class="py-2.5 px-3 text-center whitespace-nowrap">
-										{#if user?.role !== 'read-only'}
-											{#if hasCompositePk || !primaryKeyCol}
-												<span class="text-[10px] text-slate-400 dark:text-[#64748b]" title={hasCompositePk ? "Composite primary key: edit via query console" : "No primary key: cannot edit row directly"}>—</span>
-											{:else}
-												<button
-													onclick={() => startEdit(row)}
-													class="p-1 border border-slate-300 hover:border-slate-500 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#d4ff32] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#d4ff32] rounded-xs transition-colors cursor-pointer"
-													title="Edit Row"
-												>
-													<Edit2 size={13} />
-												</button>
-											{/if}
+								<tr class="hover:bg-[var(--color-hover)]/60 transition-colors duration-150">
+									<td class="py-2.5 px-4 text-center whitespace-nowrap">
+										{#if user?.role !== 'read-only' && !hasCompositePk && primaryKeyCol}
+											<button
+												type="button"
+												onclick={() => startEdit(row)}
+												aria-label="Edit row"
+												class="h-7 w-7 inline-flex items-center justify-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-[var(--color-fg-secondary)] hover:text-[var(--color-fg)] transition-colors duration-150 cursor-pointer"
+											>
+												<Pencil size={13} strokeWidth={1.5} />
+											</button>
 										{:else}
-											<span class="text-[10px] text-slate-400 dark:text-[#64748b]" title="Read-only role">LOCK</span>
+											<span class="text-[var(--color-fg-muted)]">—</span>
 										{/if}
 									</td>
 									{#each data.columns as col (col.name)}
-										<td class="py-2.5 px-4 max-w-xs truncate text-slate-900 dark:text-[#e6edf3] tabular-nums">
+										<td class="py-2.5 px-4 max-w-xs truncate text-[var(--color-fg)] tabular-nums">
 											{#if row[col.name] === null || row[col.name] === undefined}
-												<span class="text-slate-400 dark:text-[#64748b] italic">NULL</span>
+												<span class="text-[var(--color-fg-muted)]">NULL</span>
 											{:else if typeof row[col.name] === 'boolean'}
-												<span class="{row[col.name] ? 'text-emerald-700 dark:text-[#10b981]' : 'text-slate-400 dark:text-[#64748b]'} font-bold">
-													{row[col.name] ? 'TRUE' : 'FALSE'}
+												<span class={row[col.name] ? 'text-[var(--color-positive)]' : 'text-[var(--color-fg-muted)]'}>
+													{row[col.name] ? 'true' : 'false'}
 												</span>
 											{:else}
 												{row[col.name]}
@@ -305,16 +369,19 @@
 				</table>
 			</div>
 
-			<!-- Pagination Footer -->
-			<div class="border-t border-slate-300 dark:border-[#252b3b] bg-slate-50 dark:bg-[#0e1117] px-4 py-3 flex items-center justify-between text-xs font-mono text-slate-600 dark:text-[#64748b]">
-				<div>
-					Showing rows <span class="text-slate-950 dark:text-[#f1f5f9] font-medium">{offset + 1}</span>–<span class="text-slate-950 dark:text-[#f1f5f9] font-medium">
-						{Math.min(offset + limit, data.total)}
-					</span> of <span class="text-slate-950 dark:text-[#f1f5f9] font-medium">{data.total}</span>
-				</div>
+			<div class="border-t border-[var(--color-border)] px-5 py-3 flex items-center justify-between text-xs text-[var(--color-fg-secondary)]">
+				<span class="tabular-nums">
+					{#if data.total === 0}
+						0 rows
+					{:else}
+						{offset + 1}–{Math.min(offset + limit, data.total)} of {data.total.toLocaleString()}
+					{/if}
+				</span>
 
-				<div class="flex items-center gap-2">
+				<div class="flex items-center gap-1.5">
 					<button
+						type="button"
+						aria-label="Previous page"
 						onclick={() => {
 							if (offset >= limit) {
 								offset -= limit;
@@ -322,14 +389,13 @@
 							}
 						}}
 						disabled={offset === 0}
-						class="p-1.5 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-transparent dark:text-[#94a3b8] dark:hover:text-white rounded-xs transition-colors cursor-pointer"
+						class="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 cursor-pointer"
 					>
-						<ChevronLeft size={14} />
+						<ChevronLeft size={15} strokeWidth={1.5} />
 					</button>
-
-					<span>Offset {offset}</span>
-
 					<button
+						type="button"
+						aria-label="Next page"
 						onclick={() => {
 							if (offset + limit < data!.total) {
 								offset += limit;
@@ -337,9 +403,9 @@
 							}
 						}}
 						disabled={offset + limit >= data.total}
-						class="p-1.5 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-transparent dark:text-[#94a3b8] dark:hover:text-white rounded-xs transition-colors cursor-pointer"
+						class="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 cursor-pointer"
 					>
-						<ChevronRight size={14} />
+						<ChevronRight size={15} strokeWidth={1.5} />
 					</button>
 				</div>
 			</div>
@@ -347,47 +413,44 @@
 	</div>
 </div>
 
-<!-- Row Editor Modal -->
 {#if editingRow && data}
-	<Modal
-		open={true}
-		title={`EDIT ROW: ${tableName}`}
-		description="Modify SQLite row values. Primary key values are immutable."
-		onClose={cancelEdit}
-	>
+	<Modal open={true} title="Edit row" description={tableName} onClose={cancelEdit}>
 		{#if saveError}
-			<div class="mb-4 p-3 border border-red-300 bg-red-100 text-red-900 dark:border-[#ef4444]/40 dark:bg-[#ef4444]/10 dark:text-[#fca5a5] text-xs font-mono rounded-xs">
+			<div class="mb-4 px-3.5 py-2.5 rounded-lg bg-[var(--color-negative-soft)] text-xs text-[var(--color-negative)]">
 				{saveError}
 			</div>
 		{/if}
 
-		<div class="space-y-3 font-mono text-xs sm:text-sm">
+		<div class="space-y-4">
 			{#each data.columns as col (col.name)}
-				<div class="space-y-1">
-					<div class="flex items-center justify-between text-slate-600 dark:text-[#94a3b8] text-xs">
-						<span class="flex items-center gap-1 font-medium">
+				<div class="space-y-1.5">
+					<div class="flex items-center justify-between text-xs">
+						<label for="col-{col.name}" class="font-mono font-medium text-[var(--color-fg)] inline-flex items-center gap-1.5">
 							{#if col.primary_key}
-								<Key size={12} class="text-amber-500" />
-								<span class="text-amber-800 dark:text-amber-300 font-semibold">{col.name} (Primary Key)</span>
-							{:else}
-								<span class="text-slate-900 dark:text-[#f1f5f9]">{col.name}</span>
+								<Key size={12} strokeWidth={1.5} class="text-[var(--color-warning)]" />
 							{/if}
-						</span>
-						<span class="text-slate-400 dark:text-[#64748b] text-[10px] uppercase">({col.type})</span>
+							<span>{col.name}</span>
+							{#if col.primary_key}
+								<span class="font-sans font-normal text-[var(--color-fg-muted)]">(PK)</span>
+							{/if}
+						</label>
+						<span class="font-mono text-[11px] text-[var(--color-fg-muted)]">{col.type}</span>
 					</div>
 
 					{#if col.primary_key}
 						<input
+							id="col-{col.name}"
 							type="text"
 							value={editingRow[col.name]}
 							disabled
-							class="w-full px-3 py-1.5 bg-slate-100 dark:bg-[#0a0b0e] border border-slate-300 dark:border-[#252b3b] text-slate-500 dark:text-[#64748b] cursor-not-allowed text-xs rounded-xs"
+							class="w-full h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-raised)] font-mono text-xs text-[var(--color-fg-muted)] cursor-not-allowed"
 						/>
 					{:else}
 						<input
+							id="col-{col.name}"
 							type="text"
 							bind:value={editUpdates[col.name]}
-							class="w-full px-3 py-1.5 bg-white dark:bg-[#0a0b0e] border border-slate-300 dark:border-[#252b3b] focus:border-slate-600 dark:focus:border-[#d4ff32] text-slate-900 dark:text-[#f1f5f9] text-xs rounded-xs focus:outline-none"
+							class="w-full h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-canvas)] font-mono text-xs text-[var(--color-fg)] focus:outline-none focus:border-[var(--color-accent)]"
 						/>
 					{/if}
 				</div>
@@ -395,23 +458,22 @@
 		</div>
 
 		{#snippet footer()}
-			<div class="flex items-center gap-2">
-				<button
-					onclick={cancelEdit}
-					disabled={isSaving}
-					class="px-3.5 py-1.5 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 text-slate-700 dark:border-[#252b3b] dark:bg-[#181c26] dark:hover:bg-[#252b3b] dark:text-[#94a3b8] text-xs font-mono uppercase tracking-wider rounded-xs transition-colors cursor-pointer"
-				>
-					Cancel
-				</button>
-				<button
-					onclick={saveEdit}
-					disabled={isSaving}
-					class="flex items-center gap-1.5 px-4 py-1.5 border border-black dark:border-[#d4ff32]/50 bg-[#ccf600] hover:bg-[#bde800] dark:bg-[#d4ff32] dark:hover:bg-[#e2f952] text-black text-xs font-mono font-bold uppercase tracking-wider rounded-xs transition-all shadow-[2px_2px_0px_#090d16] dark:shadow-[0_0_15px_rgba(212,255,50,0.2)] cursor-pointer"
-				>
-					<Save size={13} />
-					<span>{isSaving ? 'Saving...' : 'Save Updates'}</span>
-				</button>
-			</div>
+			<button
+				type="button"
+				onclick={cancelEdit}
+				disabled={isSaving}
+				class="h-9 px-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] transition-colors duration-150 cursor-pointer disabled:opacity-50"
+			>
+				Cancel
+			</button>
+			<button
+				type="button"
+				onclick={saveEdit}
+				disabled={isSaving}
+				class="h-9 px-4 rounded-lg bg-[var(--color-btn-primary)] hover:bg-[var(--color-btn-primary-hover)] text-sm font-medium text-[var(--color-btn-primary-fg)] transition-colors duration-150 cursor-pointer disabled:opacity-50 active:scale-[0.98]"
+			>
+				{isSaving ? 'Saving…' : 'Save'}
+			</button>
 		{/snippet}
 	</Modal>
 {/if}

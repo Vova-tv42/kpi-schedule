@@ -1,12 +1,12 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
+	import { page } from '$app/state';
 	import { serverStatus } from '$lib/server-status-store.svelte';
-	import Badge from './Badge.svelte';
 	import ThemeToggle from './ThemeToggle.svelte';
-	import { LogOut, User, RefreshCw, Zap, Moon, AlertTriangle, Menu, HelpCircle } from 'lucide-svelte';
+	import { RefreshCw, Menu } from 'lucide-svelte';
 
 	interface Props {
-		user: {
+		user?: {
 			email: string;
 			role: string;
 			isSuperadmin: boolean;
@@ -14,7 +14,7 @@
 		onToggleMobile?: () => void;
 	}
 
-	let { user, onToggleMobile }: Props = $props();
+	let { onToggleMobile }: Props = $props();
 
 	onMount(() => {
 		serverStatus.startPolling(20000);
@@ -26,110 +26,81 @@
 
 	const vmStatus = $derived(serverStatus.data.status);
 	const region = $derived(serverStatus.data.region);
+	const pathname = $derived(page.url.pathname);
+
+	const sectionLabel = $derived.by(() => {
+		if (pathname === '/') return 'Overview';
+		if (pathname.startsWith('/actions')) return 'Activity';
+		if (pathname.startsWith('/issues')) return 'Issues';
+		if (pathname.startsWith('/database/query')) return 'Database / SQL console';
+		if (pathname.startsWith('/database/')) return `Database / ${decodeURIComponent(pathname.split('/')[2] ?? '')}`;
+		if (pathname.startsWith('/database')) return 'Database';
+		if (pathname.startsWith('/settings') || pathname.startsWith('/admins')) return 'Settings';
+		return 'Admin';
+	});
+
+	const statusMeta = $derived.by(() => {
+		switch (vmStatus) {
+			case 'awake':
+				return { label: 'Awake', dot: 'var(--color-positive)' };
+			case 'sleeping':
+				return { label: 'Standby', dot: 'var(--color-warning)' };
+			case 'transitioning':
+				return { label: 'Starting', dot: 'var(--color-warning)' };
+			case 'loading':
+				return { label: 'Checking', dot: 'var(--color-fg-muted)' };
+			case 'unconfigured':
+				return { label: 'Unconfigured', dot: 'var(--color-fg-muted)' };
+			default:
+				return { label: 'Offline', dot: 'var(--color-negative)' };
+		}
+	});
 </script>
 
-<header class="h-14 border-b border-slate-300 dark:border-[#252b3b] bg-white dark:bg-[#0e1117] px-4 sm:px-6 flex items-center justify-between shrink-0 select-none transition-colors">
-	<!-- Left: Mobile Menu Toggle & Fly.io Scale-to-Zero VM Status -->
-	<div class="flex items-center gap-3 sm:gap-4 text-xs sm:text-sm font-mono">
+<header
+	class="h-14 border-b border-[var(--color-border)] bg-[var(--color-canvas)]/90 backdrop-blur-sm px-4 sm:px-8 flex items-center justify-between gap-4 shrink-0 select-none sticky top-0 z-30"
+>
+	<div class="flex items-center gap-3 min-w-0">
 		<button
+			type="button"
 			onclick={onToggleMobile}
-			class="lg:hidden p-1.5 text-slate-600 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:text-white rounded hover:bg-slate-100 dark:hover:bg-[#181c26] border border-slate-300 dark:border-[#252b3b] transition-colors"
-			title="Toggle Navigation Menu"
+			class="lg:hidden h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)] transition-colors duration-150 cursor-pointer shrink-0"
+			aria-label="Open menu"
 		>
-			<Menu size={16} />
+			<Menu size={16} strokeWidth={1.5} />
 		</button>
 
-		<!-- Fly.io Scale-to-Zero VM Status -->
-		<div class="flex items-center gap-2">
-			<div 
-				class="flex items-center gap-1.5 px-2.5 py-1 border rounded-xs text-xs font-mono tracking-wider uppercase {vmStatus === 'awake'
-					? 'border-emerald-600/40 bg-emerald-50 text-emerald-800 dark:border-[#10b981]/40 dark:bg-[#10b981]/10 dark:text-[#10b981]'
-					: vmStatus === 'sleeping'
-						? 'border-amber-500/50 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-400'
-						: vmStatus === 'transitioning'
-							? 'border-yellow-600/50 bg-yellow-50 text-yellow-900 dark:border-yellow-500/40 dark:bg-yellow-500/10 dark:text-yellow-400'
-							: vmStatus === 'loading'
-								? 'border-slate-300 bg-slate-100/80 text-slate-600 dark:border-[#252b3b] dark:bg-[#181c26] dark:text-[#94a3b8]'
-								: vmStatus === 'unconfigured'
-									? 'border-slate-300 bg-slate-100 text-slate-600 dark:border-[#252b3b] dark:bg-[#12151d] dark:text-[#94a3b8]'
-									: 'border-red-600/50 bg-red-50 text-red-900 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-400'}"
-			>
-				{#if vmStatus === 'awake'}
-					<span class="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-[#10b981] animate-ping"></span>
-					<Zap size={12} class="hidden sm:inline" />
-					<span class="font-semibold">VM AWAKE</span>
-				{:else if vmStatus === 'sleeping'}
-					<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-					<Moon size={12} class="hidden sm:inline" />
-					<span class="font-semibold">STANDBY (0/15m)</span>
-				{:else if vmStatus === 'transitioning'}
-					<RefreshCw size={12} class="animate-spin" />
-					<span class="font-semibold">STARTING...</span>
-				{:else if vmStatus === 'loading'}
-					<RefreshCw size={12} class="animate-spin text-slate-500 dark:text-[#94a3b8]" />
-					<span class="font-semibold">LOADING...</span>
-				{:else if vmStatus === 'unconfigured'}
-					<HelpCircle size={12} class="text-slate-500 dark:text-[#64748b]" />
-					<span class="font-semibold">UNCONFIGURED</span>
-				{:else}
-					<AlertTriangle size={12} />
-					<span class="font-semibold">VM OFFLINE</span>
-				{/if}
-
-				{#if region}
-					<span class="text-[10px] text-slate-500 dark:text-[#64748b] hidden md:inline border-l border-slate-300 dark:border-[#252b3b] pl-1.5 ml-0.5">
-						{region.toUpperCase()}
-					</span>
-				{/if}
-			</div>
-
-			<!-- Safe Recheck Button (talks to Machines API without waking VM) -->
-			<button
-				onclick={() => { serverStatus.checkStatus(); }}
-				disabled={serverStatus.isChecking}
-				title="Safe poll via Fly Machines API (Does not wake VM)"
-				class="p-1 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 text-slate-600 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-[#12151d] dark:hover:bg-[#181c26] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9] rounded-xs transition-colors cursor-pointer"
-			>
-				<RefreshCw size={12} class={serverStatus.isChecking ? 'animate-spin text-emerald-600 dark:text-[#d4ff32]' : ''} />
-			</button>
-		</div>
+		<span class="text-sm text-[var(--color-fg-secondary)] truncate">{sectionLabel}</span>
 	</div>
 
-	<!-- Right: Theme Switcher & User session & sign out -->
-	<div class="flex items-center gap-2 sm:gap-3">
-		<!-- Theme Toggle -->
-		<ThemeToggle />
-
-		{#if user}
-			<div class="h-4 w-px bg-slate-300 dark:bg-[#252b3b]"></div>
-
-			<div class="flex items-center gap-2">
-				<div class="text-right hidden sm:block">
-					<div class="text-xs sm:text-sm font-mono font-medium text-slate-900 dark:text-[#f1f5f9] flex items-center gap-1.5 truncate max-w-[160px] md:max-w-[220px]">
-						<User size={13} class="text-slate-500 dark:text-[#94a3b8] shrink-0" />
-						<span class="truncate">{user.email}</span>
-					</div>
-				</div>
-
-				{#if user.isSuperadmin}
-					<Badge variant="lime" size="sm">SUPERADMIN</Badge>
-				{:else if user.role === 'read-write'}
-					<Badge variant="cyan" size="sm">READ & WRITE</Badge>
-				{:else}
-					<Badge variant="amber" size="sm">READ ONLY</Badge>
-				{/if}
-			</div>
-
-			<div class="h-4 w-px bg-slate-300 dark:bg-[#252b3b]"></div>
-
-			<a
-				href="/auth/logout"
-				class="flex items-center gap-1.5 px-2 py-1 sm:px-2.5 sm:py-1.5 rounded-xs text-xs font-mono text-slate-600 hover:text-red-700 hover:bg-red-50 border border-transparent hover:border-red-200 dark:text-[#94a3b8] dark:hover:text-[#ef4444] dark:hover:bg-[#ef4444]/10 dark:hover:border-[#ef4444]/20 transition-colors"
-				title="End session"
+	<div class="flex items-center gap-2 shrink-0">
+		<!-- Signature: Fly.io Scale-to-Zero live status indicator -->
+		<div
+			class="h-8 pl-3 pr-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] flex items-center gap-2 text-xs"
+			title="Fly.io main server state (polled without waking)"
+		>
+			<span
+				class="w-1.5 h-1.5 rounded-full shrink-0"
+				style="background-color: {statusMeta.dot}"
+			></span>
+			<span class="font-medium text-[var(--color-fg)]">{statusMeta.label}</span>
+			{#if region}
+				<span class="hidden sm:inline font-mono text-[var(--color-fg-muted)] border-l border-[var(--color-border)] pl-2">
+					{region.toLowerCase()}
+				</span>
+			{/if}
+			<button
+				type="button"
+				onclick={() => serverStatus.checkStatus()}
+				disabled={serverStatus.isChecking}
+				class="h-6 w-6 inline-flex items-center justify-center rounded-md text-[var(--color-fg-muted)] hover:text-[var(--color-fg)] hover:bg-[var(--color-hover)] transition-colors duration-150 cursor-pointer disabled:opacity-50"
+				title="Check server status (does not wake)"
+				aria-label="Check server status"
 			>
-				<LogOut size={13} />
-				<span class="hidden sm:inline">Disconnect</span>
-			</a>
-		{/if}
+				<RefreshCw size={13} strokeWidth={1.5} class={serverStatus.isChecking ? 'animate-spin' : ''} />
+			</button>
+		</div>
+
+		<ThemeToggle />
 	</div>
 </header>

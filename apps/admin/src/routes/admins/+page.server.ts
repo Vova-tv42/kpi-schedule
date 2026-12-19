@@ -3,7 +3,7 @@ import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user?.isSuperadmin) {
-		throw redirect(303, '/actions');
+		throw redirect(303, '/');
 	}
-	return {};
+	throw redirect(303, '/settings#access');
 };
