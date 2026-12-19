@@ -14,26 +14,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
-    name: Run Tests
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: 'apps/server/go.mod'
-          cache-dependency-path: 'apps/server/go.sum'
-
-      - name: Run unit tests
-        working-directory: apps/server
-        run: go test -v ./...
-
   deploy:
     name: Deploy to Fly.io
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

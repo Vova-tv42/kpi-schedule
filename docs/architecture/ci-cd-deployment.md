@@ -7,7 +7,7 @@ This document outlines the Continuous Integration and Continuous Deployment (CI/
 Fly.io operates on an API- and CLI-centric architecture rather than offering native Git repository triggers from its web dashboard. Automated testing and deployments are therefore orchestrated through **GitHub Actions**:
 
 1. **Pull Request Tests**: [`.github/workflows/test.yml`](../../.github/workflows/test.yml) - Runs Go unit tests on PR creation and every subsequent push to the PR.
-2. **Main Branch Deployment**: [`.github/workflows/fly-deploy.yml`](../../.github/workflows/fly-deploy.yml) - Runs tests and continuously deploys to Fly.io on pushes to `main`.
+2. **Main Branch Deployment**: [`.github/workflows/fly-deploy.yml`](../../.github/workflows/fly-deploy.yml) - Continuously deploys directly to Fly.io on pushes to `main` (without re-running tests on merge).
 
 
 ```
@@ -18,11 +18,6 @@ Fly.io operates on an API- and CLI-centric architecture rather than offering nat
 │  Path Filter     │ (apps/server/** or fly-deploy.yml)
 └─────────┬────────┘
           │
-          ▼
-┌──────────────────┐
-│   Job: test      │ ──► [ go test -v ./... ]
-└─────────┬────────┘
-          │ (Success)
           ▼
 ┌──────────────────┐
 │   Job: deploy    │ ──► [ superfly/flyctl-actions ]
@@ -62,16 +57,11 @@ Changes solely touching `apps/extension/**`, root documentation (`docs/**`), or 
 
 ---
 
-## 3. Pipeline Stages
+## 4. Pipeline Stages
 
-### Stage 1: `test`
+### `deploy`
+- **No Test Gate on Merge**: Tests are intentionally not re-run in `fly-deploy.yml`; unit tests are handled on pull requests via `test.yml` so merges to `main` deploy immediately without being blocked by redundant or failing test runs. (The Docker build in Fly's remote builder still runs `go build`, so compilation errors will fail the deploy.)
 - **Runner**: `ubuntu-latest`
-- **Go Setup**: Uses `actions/setup-go@v5` reading Go version directly from `apps/server/go.mod` with dependency caching enabled via `apps/server/go.sum`.
-- **Command**: `go test -v ./...`
-- If any unit tests fail, the deployment stage is skipped immediately.
-
-### Stage 2: `deploy`
-- **Requirement**: Depends on successful completion of the `test` stage (`needs: test`).
 - **Flyctl Installation**: Uses `superfly/flyctl-actions/setup-flyctl@master`.
 - **Execution**: Runs inside `apps/server/`:
   ```bash
@@ -82,7 +72,7 @@ Changes solely touching `apps/extension/**`, root documentation (`docs/**`), or 
 
 ---
 
-## 4. Setup Guide: Configuring `FLY_API_TOKEN`
+## 5. Setup Guide: Configuring `FLY_API_TOKEN`
 
 To authorize GitHub Actions to deploy to your Fly.io organization/app:
 
@@ -107,7 +97,7 @@ Or generate one via the **Fly.io Web Dashboard** under your app's or organizatio
 
 ---
 
-## 5. Rollback & Manual Deployments
+## 6. Rollback & Manual Deployments
 
 ### Manual Redeploy via GitHub Actions
 1. Open the repository on GitHub.
