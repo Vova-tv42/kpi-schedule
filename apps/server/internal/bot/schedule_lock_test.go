@@ -220,11 +220,17 @@ func TestUserSettingsScreenShowsScheduleLock(t *testing.T) {
 		t.Errorf("expected lock shown as off, got:\n%s", text)
 	}
 	kb := userSettingsKeyboard(off)
-	if len(kb.InlineKeyboard) != 3 {
-		t.Fatalf("expected notify, lock and back rows, got %d rows", len(kb.InlineKeyboard))
+	if len(kb.InlineKeyboard) != 4 {
+		t.Fatalf("expected notify, lock, pause and back rows, got %d rows", len(kb.InlineKeyboard))
 	}
 	if btn := kb.InlineKeyboard[1][0]; btn.CallbackData != "settings:toggle_lock" || btn.Text != "🔓 Захист розкладу: Вимкнено" {
 		t.Errorf("unexpected lock button %+v", btn)
+	}
+	if btn := kb.InlineKeyboard[2][0]; btn.CallbackData != "settings:holidays" || btn.Text != "Пауза на канікули" {
+		t.Errorf("unexpected pause button %+v", btn)
+	}
+	if btn := kb.InlineKeyboard[3][0]; btn.CallbackData != menuCallbackData("back") {
+		t.Errorf("unexpected back button %+v", btn)
 	}
 
 	on := model.User{ScheduleLocked: true}

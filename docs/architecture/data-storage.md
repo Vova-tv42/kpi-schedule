@@ -40,6 +40,10 @@ user_url_prompts     (user_id PK/FK, telegram_id UNIQUE, prompt_message_id, subj
                        tag, subject_name, updated_at)
 bot_groups           (id PK, creator_telegram_id, academic_group_id, academic_group_name,
                        faculty, telegram_chat_id UNIQUE, telegram_chat_title, notifications_enabled, created_at, updated_at)
+bot_group_holiday_periods (id PK, group_id FK, start_date, end_date, created_at,
+                       CHECK (start_date <= end_date), UNIQUE (group_id, start_date, end_date))
+user_holiday_periods (id PK, user_id FK, start_date, end_date, created_at,
+                       CHECK (start_date <= end_date), UNIQUE (user_id, start_date, end_date))
 bot_group_admins     (group_id, telegram_id, username, first_name, status, created_at, updated_at,
                        PRIMARY KEY (group_id, telegram_id))
 user_group_prompts   (telegram_id PK, prompt_message_id, action, group_id, bind_chat_id,
@@ -69,7 +73,10 @@ replaces `thread_open` with the three-state `thread_state`, and adds `status_not
 adds `users.schedule_locked` (default `0`), the `/settings` opt-in that restricts the buttons under a
 user's `/me_*` schedule messages to that user (see `docs/bot/telegram-bot-design.md` §3.5); and
 `00011_alert_message_ids.sql` adds `chat_id` / `message_id` to `sent_lesson_alerts` so stale lesson
-alerts can be deleted (see [Notifications & Scheduled Cron §5](notifications-and-cron.md)).
+alerts can be deleted (see [Notifications & Scheduled Cron §5](notifications-and-cron.md)); and
+`00012_holiday_periods.sql` introduces `bot_group_holiday_periods` and `user_holiday_periods`
+for inclusive `Europe/Kyiv` holiday / schedule-pause date ranges (see
+[Telegram Bot §3.5](../bot/telegram-bot-design.md) and [Notifications & Scheduled Cron §1](notifications-and-cron.md)).
 
 
 **Engine: SQLite, not PostgreSQL** (`modernc.org/sqlite`, pure Go — no CGO, so it stays
@@ -194,7 +201,7 @@ Allows group administrators to configure online conference links (Zoom, Google M
 - `UNIQUE (group_id, subject_norm, tag)`
 
 #### Table `user_group_prompts`
-Tracks multi-step input prompts for creating groups, editing academic group names, setting group lesson URLs, or adding ping users (`action`: `"create"`, `"edit_academic"`, `"set_url"`, `"add_ping_users"`).
+Tracks multi-step input prompts for creating groups, editing academic group names, setting group lesson URLs, adding ping users, or adding holiday periods (`action`: `"create"`, `"edit_academic"`, `"set_url"`, `"add_ping_users"`, `"add_group_holiday"`, `"add_user_holiday"`).
 - Records `telegram_id`, `prompt_message_id`, `action`, `group_id`, `subject_norm`, `tag`, `subject_name`, `bind_chat_id`, and `bind_chat_title`.
 
 #### Table `bot_group_admins`
@@ -225,6 +232,11 @@ Stores staged `/ping set @u1 @u2 ...` operations awaiting confirmation from the 
 - `user_id INTEGER NOT NULL`
 - `usernames TEXT NOT NULL` (JSON array of parsed valid usernames)
 - `created_at TIMESTAMP NOT NULL`
+
+#### Tables `bot_group_holiday_periods` & `user_holiday_periods`
+Store optional inclusive `Europe/Kyiv` calendar date ranges (`YYYY-MM-DD`, `CHECK (start_date <= end_date)`) during which schedule checks, notifications, and regular schedule displays are paused (`00012_holiday_periods.sql`):
+- `bot_group_holiday_periods`: `(id PK, group_id FK -> bot_groups ON DELETE CASCADE, start_date, end_date, created_at, UNIQUE (group_id, start_date, end_date))`, indexed on `(group_id, start_date, end_date)`.
+- `user_holiday_periods`: `(id PK, user_id FK -> users ON DELETE CASCADE, start_date, end_date, created_at, UNIQUE (user_id, start_date, end_date))`, indexed on `(user_id, start_date, end_date)`.
 
 
 ### 2.3 User-Filed Issues (`issues`, `issue_comments`, `user_issue_drafts`)

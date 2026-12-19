@@ -171,11 +171,27 @@ const (
 	AlertAtStart   AlertType = "at_start"
 )
 
-// GroupPrompt tracks an in-flight prompt for creating or configuring a group or group lesson URL.
+// HolidayPeriod represents an inclusive calendar date range (Europe/Kyiv,
+// formatted as YYYY-MM-DD) during which schedule checks, notifications, and
+// regular timetable display are paused.
+type HolidayPeriod struct {
+	ID        uuid.UUID
+	StartDate string // YYYY-MM-DD (inclusive)
+	EndDate   string // YYYY-MM-DD (inclusive)
+	CreatedAt time.Time
+}
+
+// ContainsDate reports whether dateStr (YYYY-MM-DD) falls inside [StartDate, EndDate].
+func (p HolidayPeriod) ContainsDate(dateStr string) bool {
+	return dateStr >= p.StartDate && dateStr <= p.EndDate
+}
+
+// GroupPrompt tracks an in-flight prompt for creating or configuring a group,
+// group lesson URL, ping users, or holiday periods.
 type GroupPrompt struct {
 	TelegramID      int64
 	PromptMessageID int64
-	Action          string // "create", "edit_academic", "set_url"
+	Action          string // "create", "edit_academic", "set_url", "add_ping_users", "add_group_holiday", "add_user_holiday"
 	GroupID         *uuid.UUID
 	BindChatID      *int64
 	BindChatTitle   string

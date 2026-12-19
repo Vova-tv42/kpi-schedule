@@ -69,8 +69,14 @@ export async function ensureSchema() {
 			status_code INTEGER NOT NULL,
 			duration_ms BIGINT NOT NULL DEFAULT 0,
 			metadata JSONB,
+			actor_hash TEXT,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		);
+	`;
+
+	// Safe idempotent migration for existing NeonDB/PostgreSQL deployments
+	await sql`
+		ALTER TABLE recent_actions ADD COLUMN IF NOT EXISTS actor_hash TEXT;
 	`;
 
 	await sql`
@@ -78,6 +84,9 @@ export async function ensureSchema() {
 	`;
 	await sql`
 		CREATE INDEX IF NOT EXISTS idx_recent_actions_type ON recent_actions (action_type);
+	`;
+	await sql`
+		CREATE INDEX IF NOT EXISTS idx_recent_actions_actor ON recent_actions (actor_hash) WHERE actor_hash IS NOT NULL;
 	`;
 
 	await sql`

@@ -80,6 +80,7 @@ func NewRouterWithOpts(svc *Service, internalToken string, opts RouterOpts) http
 			}
 			r.Use(adminTokenMiddleware(adminSecret))
 
+			r.Get("/stats", h.getAdminStats)
 			r.Get("/tables", h.getAdminTables)
 			r.Get("/tables/{table}", h.getAdminTableRows)
 

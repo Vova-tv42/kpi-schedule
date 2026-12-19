@@ -28,6 +28,34 @@ func setupTestServer(t *testing.T) (http.Handler, *storage.DB, string) {
 	}
 	t.Cleanup(func() { db.Close() })
 
+	// Seed Campus API cache so tests never depend on live api.campus.kpi.ua calls.
+	ctx := context.Background()
+	if err := db.CacheSet(ctx, "time:current", campus.CurrentAcademicTime{CurrentWeek: 1}); err != nil {
+		t.Fatalf("seeding time:current cache: %v", err)
+	}
+	if err := db.CacheSet(ctx, "slots:all", map[string]string{
+		"1": "08:30:00",
+		"2": "10:25:00",
+		"3": "12:20:00",
+		"4": "14:15:00",
+		"5": "16:10:00",
+		"6": "18:30:00",
+	}); err != nil {
+		t.Fatalf("seeding slots:all cache: %v", err)
+	}
+	if err := db.CacheSet(ctx, "groups:all", []campus.Group{
+		{ID: 4402, Name: "ІП-21", Faculty: "ФІОТ"},
+		{ID: 9901, Name: "ТВ-42", Faculty: "ФІОТ"},
+	}); err != nil {
+		t.Fatalf("seeding groups:all cache: %v", err)
+	}
+	if err := db.CacheSet(ctx, "schedule:4402", campus.GroupScheduleResponse{}); err != nil {
+		t.Fatalf("seeding schedule:4402 cache: %v", err)
+	}
+	if err := db.CacheSet(ctx, "schedule:9901", campus.GroupScheduleResponse{}); err != nil {
+		t.Fatalf("seeding schedule:9901 cache: %v", err)
+	}
+
 	campusClient := campus.NewClient(db)
 	svc := NewService(db, campusClient)
 	token := "test-internal-token"

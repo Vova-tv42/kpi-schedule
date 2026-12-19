@@ -27,6 +27,9 @@
 
 	let actions = $state<ActionItem[]>([]);
 	let total = $state<number>(0);
+	let uniqueUsers = $state<number>(0);
+	let uniqueUsers24h = $state<number>(0);
+	let retentionHours = $state<number>(72);
 	let limit = $state<number>(50);
 	let offset = $state<number>(0);
 	let isLoading = $state<boolean>(true);
@@ -55,6 +58,9 @@
 				const data = await res.json();
 				actions = data.actions || [];
 				total = data.total || 0;
+				uniqueUsers = data.unique_users || 0;
+				uniqueUsers24h = data.unique_users_24h || 0;
+				retentionHours = data.retention_hours || 72;
 			}
 		} catch (err) {
 			console.error('Failed to load actions:', err);
@@ -177,7 +183,19 @@
 	</div>
 
 	<!-- Telemetry Diagnostics Cards -->
-	<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+	<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs shadow-xs dark:shadow-none">
+			<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b] block mb-1">Unique Users</span>
+			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">{uniqueUsers.toLocaleString()}</div>
+			<div class="text-[11px] font-mono text-slate-500 dark:text-[#64748b] mt-1">
+				{#if filterType || filterStatus || searchQuery}
+					Matching filter • 24h overall: {uniqueUsers24h.toLocaleString()}
+				{:else}
+					24h: {uniqueUsers24h.toLocaleString()} • Last {retentionHours}h
+				{/if}
+			</div>
+		</div>
+
 		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs shadow-xs dark:shadow-none">
 			<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b] block mb-1">Total Telemetry Events</span>
 			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">{total.toLocaleString()}</div>

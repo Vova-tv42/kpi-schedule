@@ -135,7 +135,7 @@ func (b *Bot) onNav(bot *gotgbot.Bot, ctx *ext.Context) error {
 	case "next":
 		date = date.AddDate(0, 0, 1)
 	case "today":
-		date = time.Now()
+		date = nowKyiv()
 	default:
 		return answerSilently(bot, cq)
 	}
@@ -160,7 +160,7 @@ func (b *Bot) onWeek(bot *gotgbot.Bot, ctx *ext.Context) error {
 		if allowed, err := b.allowPersonalScheduleNav(bot, cq, ownerID); !allowed {
 			return err
 		}
-		return b.editToDay(bot, cq, time.Now())
+		return b.editToDay(bot, cq, nowKyiv())
 	case strings.HasPrefix(action, "goto:"):
 		parts := strings.SplitN(strings.TrimPrefix(action, "goto:"), ":", 2)
 		offset, err := strconv.Atoi(parts[0])
@@ -203,7 +203,7 @@ func (b *Bot) onMenu(bot *gotgbot.Bot, ctx *ext.Context) error {
 	case "week":
 		return b.editToWeek(bot, cq, 0)
 	case "today":
-		return b.editToDay(bot, cq, time.Now())
+		return b.editToDay(bot, cq, nowKyiv())
 	case "settings":
 		return b.editToSettingsScreen(bot, cq)
 	default:
@@ -219,7 +219,7 @@ func (b *Bot) onURLs(bot *gotgbot.Bot, ctx *ext.Context) error {
 	switch {
 	case action == "today":
 		_ = b.db.ClearURLPrompt(context.Background(), cq.From.Id)
-		return b.editToDay(bot, cq, time.Now())
+		return b.editToDay(bot, cq, nowKyiv())
 	case action == "back":
 		_ = b.db.ClearURLPrompt(context.Background(), cq.From.Id)
 		return b.editToLessonsMenu(bot, cq, "")
@@ -325,42 +325,136 @@ func (b *Bot) handleDeleteURL(bot *gotgbot.Bot, cq *gotgbot.CallbackQuery, hash 
 }
 
 func (b *Bot) editToSettingsScreen(bot *gotgbot.Bot, cq *gotgbot.CallbackQuery) error {
-	user, err := b.upsertUser(context.Background(), cq.From.Id)
+	reqCtx := context.Background()
+	_ = b.db.ClearGroupPrompt(reqCtx, cq.From.Id)
+	user, err := b.upsertUser(reqCtx, cq.From.Id)
 	if err != nil {
 		return answerWithError(bot, cq)
 	}
-	return b.applyScreen(bot, cq, formatUserSettings(user), userSettingsKeyboard(user), true)
+	holidays, _ := b.db.GetUserHolidayPeriods(reqCtx, user.ID)
+	return b.applyScreen(bot, cq, formatUserSettings(user, holidays...), userSettingsKeyboard(user, holidays...), true)
 }
 
 func (b *Bot) onSettings(bot *gotgbot.Bot, ctx *ext.Context) error {
 	cq := ctx.CallbackQuery
 	action := strings.TrimPrefix(cq.Data, "settings:")
-	if action != "toggle_notify" && action != "toggle_lock" {
+	reqCtx := context.Background()
+
+	switch {
+	case action == "hol_noop":
+		return answerSilently(bot, cq)
+
+	case action == "back":
+		return b.editToSettingsScreen(bot, cq)
+
+	case action == "holidays":
+		_ = b.db.ClearGroupPrompt(reqCtx, cq.From.Id)
+		user, err := b.upsertUser(reqCtx, cq.From.Id)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		periods, err := b.db.GetUserHolidayPeriods(reqCtx, user.ID)
+		if err != nil {
+			slog.Error("fetching user holiday periods", "error", err, "telegram_id", cq.From.Id)
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatUserHolidaysMenu(periods, nowKyiv().Format("2006-01-02"), ""), userHolidaysKeyboard(periods, 0), true)
+
+	case strings.HasPrefix(action, "hol_page:"):
+		page, err := strconv.Atoi(strings.TrimPrefix(action, "hol_page:"))
+		if err != nil {
+			return answerSilently(bot, cq)
+		}
+		user, err := b.upsertUser(reqCtx, cq.From.Id)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		periods, err := b.db.GetUserHolidayPeriods(reqCtx, user.ID)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatUserHolidaysMenu(periods, nowKyiv().Format("2006-01-02"), ""), userHolidaysKeyboard(periods, page), true)
+
+	case action == "hol_add":
+		_ = b.db.ClearIssueDraft(reqCtx, cq.From.Id)
+		_ = b.db.ClearURLPrompt(reqCtx, cq.From.Id)
+		msgID := cq.Message.GetMessageId()
+		if err := b.db.SetGroupPrompt(reqCtx, model.GroupPrompt{
+			TelegramID:      cq.From.Id,
+			PromptMessageID: msgID,
+			Action:          "add_user_holiday",
+		}); err != nil {
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatUserHolidayAddPrompt(""), userHolidayAddKeyboard(), true)
+
+	case strings.HasPrefix(action, "hrm:"):
+		parts := strings.Split(strings.TrimPrefix(action, "hrm:"), ":")
+		if len(parts) != 2 {
+			return answerSilently(bot, cq)
+		}
+		page, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return answerSilently(bot, cq)
+		}
+		shortID := parts[1]
+		user, err := b.upsertUser(reqCtx, cq.From.Id)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		periods, err := b.db.GetUserHolidayPeriods(reqCtx, user.ID)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		var notice string
+		if target := findHolidayPeriodByShortID(periods, shortID); target != nil {
+			if err := b.db.DeleteUserHolidayPeriod(reqCtx, user.ID, target.ID); err != nil {
+				slog.Error("deleting user holiday period", "error", err, "user_id", user.ID)
+				return answerWithError(bot, cq)
+			}
+			periods, err = b.db.GetUserHolidayPeriods(reqCtx, user.ID)
+			if err != nil {
+				return answerWithError(bot, cq)
+			}
+			notice = fmt.Sprintf("🗑 Період «%s» видалено.", html.EscapeString(formatPeriodRange(*target)))
+		}
+		return b.applyScreen(bot, cq, formatUserHolidaysMenu(periods, nowKyiv().Format("2006-01-02"), notice), userHolidaysKeyboard(periods, page), true)
+
+	case action == "hol_clear":
+		user, err := b.upsertUser(reqCtx, cq.From.Id)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		if err := b.db.ClearUserHolidayPeriods(reqCtx, user.ID); err != nil {
+			slog.Error("clearing user holiday periods", "error", err, "user_id", user.ID)
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatUserHolidaysMenu(nil, nowKyiv().Format("2006-01-02"), "🗑 Усі періоди видалено."), userHolidaysKeyboard(nil, 0), true)
+
+	case action == "toggle_notify", action == "toggle_lock":
+		user, err := b.upsertUser(reqCtx, cq.From.Id)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		if action == "toggle_notify" {
+			user.NotificationsEnabled = !user.NotificationsEnabled
+			if err := b.db.SetUserNotifications(reqCtx, cq.From.Id, user.NotificationsEnabled); err != nil {
+				slog.Error("toggling user notifications", "error", err, "telegram_id", cq.From.Id)
+				return answerWithError(bot, cq)
+			}
+		} else {
+			user.ScheduleLocked = !user.ScheduleLocked
+			if err := b.db.SetUserScheduleLock(reqCtx, cq.From.Id, user.ScheduleLocked); err != nil {
+				slog.Error("toggling user schedule lock", "error", err, "telegram_id", cq.From.Id)
+				return answerWithError(bot, cq)
+			}
+		}
+		holidays, _ := b.db.GetUserHolidayPeriods(reqCtx, user.ID)
+		return b.applyScreen(bot, cq, formatUserSettings(user, holidays...), userSettingsKeyboard(user, holidays...), true)
+
+	default:
 		return answerSilently(bot, cq)
 	}
-
-	reqCtx := context.Background()
-	user, err := b.upsertUser(reqCtx, cq.From.Id)
-	if err != nil {
-		return answerWithError(bot, cq)
-	}
-
-	switch action {
-	case "toggle_notify":
-		user.NotificationsEnabled = !user.NotificationsEnabled
-		if err := b.db.SetUserNotifications(reqCtx, cq.From.Id, user.NotificationsEnabled); err != nil {
-			slog.Error("toggling user notifications", "error", err, "telegram_id", cq.From.Id)
-			return answerWithError(bot, cq)
-		}
-	case "toggle_lock":
-		user.ScheduleLocked = !user.ScheduleLocked
-		if err := b.db.SetUserScheduleLock(reqCtx, cq.From.Id, user.ScheduleLocked); err != nil {
-			slog.Error("toggling user schedule lock", "error", err, "telegram_id", cq.From.Id)
-			return answerWithError(bot, cq)
-		}
-	}
-
-	return b.applyScreen(bot, cq, formatUserSettings(user), userSettingsKeyboard(user), true)
 }
 
 func (b *Bot) editToDay(bot *gotgbot.Bot, cq *gotgbot.CallbackQuery, date time.Time) error {
@@ -525,7 +619,7 @@ func (b *Bot) onGroupNav(bot *gotgbot.Bot, ctx *ext.Context) error {
 	case "next":
 		date = date.AddDate(0, 0, 1)
 	case "today":
-		date = time.Now()
+		date = nowKyiv()
 	default:
 		return answerSilently(bot, cq)
 	}
@@ -572,7 +666,7 @@ func (b *Bot) onGroupWeek(bot *gotgbot.Bot, ctx *ext.Context) error {
 				group = g
 			}
 		}
-		text, kb, hasKeyboard, rErr := b.renderGroupDay(context.Background(), group, time.Now())
+		text, kb, hasKeyboard, rErr := b.renderGroupDay(context.Background(), group, nowKyiv())
 		if rErr != nil {
 			return answerWithError(bot, cq)
 		}
@@ -724,7 +818,8 @@ func (b *Bot) onGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 			return answerWithError(bot, cq)
 		}
 		isCreator := (rel == "creator")
-		return b.applyScreen(bot, cq, formatGroupConfig(g, "", isCreator), groupConfigKeyboard(g, isCreator), true)
+		holidays, _ := b.db.GetGroupHolidayPeriods(reqCtx, gid)
+		return b.applyScreen(bot, cq, formatGroupConfig(g, "", isCreator, holidays...), groupConfigKeyboard(g, isCreator), true)
 
 	case strings.HasPrefix(action, "toggle_notify:"):
 		idStr := strings.TrimPrefix(action, "toggle_notify:")
@@ -751,7 +846,141 @@ func (b *Bot) onGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 			notice = "🔕 Сповіщення для групи вимкнено."
 		}
 		isCreator := (rel == "creator")
-		return b.applyScreen(bot, cq, formatGroupConfig(g, notice, isCreator), groupConfigKeyboard(g, isCreator), true)
+		holidays, _ := b.db.GetGroupHolidayPeriods(reqCtx, gid)
+		return b.applyScreen(bot, cq, formatGroupConfig(g, notice, isCreator, holidays...), groupConfigKeyboard(g, isCreator), true)
+
+	case action == "hol_noop":
+		return answerSilently(bot, cq)
+
+	case strings.HasPrefix(action, "holidays:"):
+		idStr := strings.TrimPrefix(action, "holidays:")
+		gid, err := uuid.Parse(idStr)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		rel, _ := b.db.GetGroupAdminRelation(reqCtx, gid, cq.From.Id)
+		if rel != "creator" && rel != "accepted" {
+			return answerWithError(bot, cq)
+		}
+		_ = b.db.ClearGroupPrompt(reqCtx, cq.From.Id)
+		g, err := b.db.GetBotGroupByID(reqCtx, gid)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		periods, err := b.db.GetGroupHolidayPeriods(reqCtx, gid)
+		if err != nil {
+			slog.Error("fetching group holiday periods", "error", err, "group_id", gid)
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatGroupHolidaysMenu(g.AcademicGroupName, periods, nowKyiv().Format("2006-01-02"), ""), groupHolidaysKeyboard(idStr, periods, 0), true)
+
+	case strings.HasPrefix(action, "hol_page:"):
+		parts := strings.Split(strings.TrimPrefix(action, "hol_page:"), ":")
+		if len(parts) != 2 {
+			return answerSilently(bot, cq)
+		}
+		gid, err := uuid.Parse(parts[0])
+		page, err2 := strconv.Atoi(parts[1])
+		if err != nil || err2 != nil {
+			return answerSilently(bot, cq)
+		}
+		rel, _ := b.db.GetGroupAdminRelation(reqCtx, gid, cq.From.Id)
+		if rel != "creator" && rel != "accepted" {
+			return answerWithError(bot, cq)
+		}
+		g, err := b.db.GetBotGroupByID(reqCtx, gid)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		periods, err := b.db.GetGroupHolidayPeriods(reqCtx, gid)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatGroupHolidaysMenu(g.AcademicGroupName, periods, nowKyiv().Format("2006-01-02"), ""), groupHolidaysKeyboard(parts[0], periods, page), true)
+
+	case strings.HasPrefix(action, "hol_add:"):
+		idStr := strings.TrimPrefix(action, "hol_add:")
+		gid, err := uuid.Parse(idStr)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		rel, _ := b.db.GetGroupAdminRelation(reqCtx, gid, cq.From.Id)
+		if rel != "creator" && rel != "accepted" {
+			return answerWithError(bot, cq)
+		}
+		g, err := b.db.GetBotGroupByID(reqCtx, gid)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		_ = b.db.ClearIssueDraft(reqCtx, cq.From.Id)
+		_ = b.db.ClearURLPrompt(reqCtx, cq.From.Id)
+		msgID := cq.Message.GetMessageId()
+		if err := b.db.SetGroupPrompt(reqCtx, model.GroupPrompt{
+			TelegramID:      cq.From.Id,
+			PromptMessageID: msgID,
+			Action:          "add_group_holiday",
+			GroupID:         &gid,
+		}); err != nil {
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatGroupHolidayAddPrompt(g.AcademicGroupName, ""), groupHolidayAddKeyboard(idStr), true)
+
+	case strings.HasPrefix(action, "hrm:"):
+		parts := strings.Split(strings.TrimPrefix(action, "hrm:"), ":")
+		if len(parts) != 3 {
+			return answerSilently(bot, cq)
+		}
+		gid, err := uuid.Parse(parts[0])
+		page, err2 := strconv.Atoi(parts[1])
+		shortID := parts[2]
+		if err != nil || err2 != nil {
+			return answerSilently(bot, cq)
+		}
+		rel, _ := b.db.GetGroupAdminRelation(reqCtx, gid, cq.From.Id)
+		if rel != "creator" && rel != "accepted" {
+			return answerWithError(bot, cq)
+		}
+		g, err := b.db.GetBotGroupByID(reqCtx, gid)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		periods, err := b.db.GetGroupHolidayPeriods(reqCtx, gid)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		var notice string
+		if target := findHolidayPeriodByShortID(periods, shortID); target != nil {
+			if err := b.db.DeleteGroupHolidayPeriod(reqCtx, gid, target.ID); err != nil {
+				slog.Error("deleting group holiday period", "error", err, "group_id", gid)
+				return answerWithError(bot, cq)
+			}
+			periods, err = b.db.GetGroupHolidayPeriods(reqCtx, gid)
+			if err != nil {
+				return answerWithError(bot, cq)
+			}
+			notice = fmt.Sprintf("🗑 Період «%s» видалено.", html.EscapeString(formatPeriodRange(*target)))
+		}
+		return b.applyScreen(bot, cq, formatGroupHolidaysMenu(g.AcademicGroupName, periods, nowKyiv().Format("2006-01-02"), notice), groupHolidaysKeyboard(parts[0], periods, page), true)
+
+	case strings.HasPrefix(action, "hol_clear:"):
+		idStr := strings.TrimPrefix(action, "hol_clear:")
+		gid, err := uuid.Parse(idStr)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		rel, _ := b.db.GetGroupAdminRelation(reqCtx, gid, cq.From.Id)
+		if rel != "creator" && rel != "accepted" {
+			return answerWithError(bot, cq)
+		}
+		g, err := b.db.GetBotGroupByID(reqCtx, gid)
+		if err != nil {
+			return answerWithError(bot, cq)
+		}
+		if err := b.db.ClearGroupHolidayPeriods(reqCtx, gid); err != nil {
+			slog.Error("clearing group holiday periods", "error", err, "group_id", gid)
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatGroupHolidaysMenu(g.AcademicGroupName, nil, nowKyiv().Format("2006-01-02"), "🗑 Усі періоди видалено."), groupHolidaysKeyboard(idStr, nil, 0), true)
 
 	case strings.HasPrefix(action, "admins:"):
 		idStr := strings.TrimPrefix(action, "admins:")
@@ -1178,7 +1407,8 @@ func (b *Bot) onGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 			return answerWithError(bot, cq)
 		}
 		isCreator := (rel == "creator")
-		return b.applyScreen(bot, cq, formatGroupConfig(g, "✅ Чат успішно відв'язано.", isCreator), groupConfigKeyboard(g, isCreator), true)
+		holidays, _ := b.db.GetGroupHolidayPeriods(reqCtx, gid)
+		return b.applyScreen(bot, cq, formatGroupConfig(g, "✅ Чат успішно відв'язано.", isCreator, holidays...), groupConfigKeyboard(g, isCreator), true)
 
 	case strings.HasPrefix(action, "bind_help:"):
 		idStr := strings.TrimPrefix(action, "bind_help:")
@@ -1310,8 +1540,9 @@ func (b *Bot) onGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 			return answerWithError(bot, cq)
 		}
 		isCreator := (rel == "creator")
+		holidays, _ := b.db.GetGroupHolidayPeriods(reqCtx, gid)
 		notice := fmt.Sprintf("✅ Чат «<b>%s</b>» успішно прив'язано до групи <b>%s</b>!", html.EscapeString(chatTitle), html.EscapeString(g.AcademicGroupName))
-		return b.applyScreen(bot, cq, formatGroupConfig(g, notice, isCreator), groupConfigKeyboard(g, isCreator), true)
+		return b.applyScreen(bot, cq, formatGroupConfig(g, notice, isCreator, holidays...), groupConfigKeyboard(g, isCreator), true)
 
 	case strings.HasPrefix(action, "bind_new:"):
 		chatIDStr := strings.TrimPrefix(action, "bind_new:")

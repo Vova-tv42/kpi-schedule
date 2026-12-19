@@ -31,10 +31,15 @@ Students and academic group chats can receive automated Telegram alerts for sche
    - Sent directly to the student's Telegram DM (`users.telegram_id`).
    - Sourced from their merged personalized schedule in `user_lessons` (respecting individual subgroups, electives, and custom URLs in `user_lesson_urls`).
    - Configurable in DM via `/settings`.
+   - Excluded prior to lesson queries when today's `Europe/Kyiv` date falls inside any configured `user_holiday_periods` range (`GetUsersWithNotificationsOnDate`).
 2. **Academic Group Chats**:
    - Sent to the linked group chat (`bot_groups.telegram_chat_id`).
    - Sourced from the official Campus timetable (`api.campus.kpi.ua`) for the configured academic group, enriched with group conference URLs (`bot_group_lesson_urls`).
    - Configurable by group administrators via `/group` in DM (`[ 🔔 Сповіщення: Увімкнено / 🔕 Вимкнено ]`).
+   - Excluded prior to any Campus API call when today's `Europe/Kyiv` date falls inside any configured `bot_group_holiday_periods` range (`GetActiveBotGroupsWithNotificationsOnDate`). When all active groups are paused, even `CurrentTime` is skipped.
+
+> [!NOTE]
+> **Holiday Cleanup**: Previously sent live alert messages remain in the `deletePreviousAlerts` snapshot, so an alert delivered right before a holiday period begins is still cleaned up on the next cron tick without triggering any new schedule checks or notifications.
 
 ---
 

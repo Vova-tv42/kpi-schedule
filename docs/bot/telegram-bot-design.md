@@ -37,7 +37,7 @@ Commands are scoped via Telegram's `setMyCommands` API (`BotCommandScopeAllPriva
 | `/group_week` (`/group-week`) | Groups only | `Показати розклад групи на тиждень` | ✅ Implemented (Alias) | Legacy alias for `/week` in groups. Shows overall group schedule for a week. |
 | `/group_url_sync` (`/group-url-sync`) | Groups only | `Синхронізувати посилання з розкладу групи` | ✅ Implemented | Synchronizes the caller's personal schedule lesson URLs with the URLs configured for the academic group bound to the chat (see §3.5). Prompts with a confirmation screen (Proceed/Cancel) that auto-deletes on action; replaces only identical lessons configured in the group settings. |
 | `/ping` | Groups only | Group: `Покликати учасників групи`<br>Admin: `Покликати учасників (/ping set для налаштування)` | ✅ Implemented | In groups: tags configured non-bot members (`@user1 @user2 ...`) in batches. Admins can execute `/ping set @u1 @u2 ...` to quickly override the ping roster with an auto-deleted confirmation prompt (see §3.5). |
-| `/settings` | DM only | `Особисті налаштування` | ✅ Implemented | Personal settings with in-place toggles: lesson reminders (10m before and at start, on by default) and the personal schedule lock (off by default; see §3.5). |
+| `/settings` | DM only | `Особисті налаштування` | ✅ Implemented | Personal settings with in-place toggles: lesson reminders (10m before and at start, on by default), the personal schedule lock (off by default; see §3.5), and an optional low-emphasis pause-period setting (`Пауза на канікули`) to suppress DM alerts on specified dates. |
 | `/issues` | DM only | `Повідомити про помилку або запропонувати ідею` | ✅ Implemented | Files bug reports and feature requests through a guided type → title → description wizard, and lists the caller's own issues with their triage status. See [issues.md](issues.md). |
 | `/help` | Both | `Довідка та інструкції` | Not yet built | FAQ, troubleshooting, and links to web extension. |
 
@@ -316,6 +316,21 @@ To prevent chat flooding, unauthorized modifications, and permission leaks:
     - User message is deleted immediately (`deleteMessage`).
     - Skips bot usernames and invalid characters, reporting what was added and what was omitted in an informative notice.
     - Persisted in `bot_group_ping_users` and cleared upon group deletion.
+
+#### 8. Holiday / Schedule-Pause Periods (Groups & Optional Personal Setting)
+- **Purpose**: At the end of a semester, `api.campus.kpi.ua` continues serving outdated recurring timetables. Group administrators (`creator` and `accepted` co-admins) can configure one or more inclusive `Europe/Kyiv` date ranges in DM via `/group` → `[ 🏖 Канікули / пауза ]` during which no schedule checks, notifications, or Campus API calls happen for the group.
+- **Supported Input Formats** (multiple periods allowed, separated by newlines or semicolons, max 20 per group/user):
+  - `DD.MM.YYYY - DD.MM.YYYY` (also `D.M.YYYY` or `/` instead of `.`)
+  - `DD.MM - DD.MM` (smart year inference: cross-year `20.12 - 31.01` spans Dec→Jan; ranges where both years are omitted and `end < today` shift to next year)
+  - `YYYY-MM-DD - YYYY-MM-DD`
+  - Single dates (`DD.MM.YYYY`, `DD.MM`, `YYYY-MM-DD`)
+  - Range separators: `-`, `–`, `—`, `..`, or whitespace
+- **Management UX**: Modeled after the `/ping` roster — paginated list (5 periods/page) with 1-tap removal (`❌ <range>`), `[ ➕ Додати період ]` (auto-deletes the user's DM message via `deleteMessage` and edits the prompt in place), and `[ 🗑 Очистити всі ]`. Callback data uses 8-char UUID prefixes to stay under Telegram's 64-byte limit.
+- **DM Prompt Isolation**: Active DM prompts (`user_group_prompts`, `user_url_prompts`) are ignored in group chats so an open DM input prompt never intercepts or deletes group messages.
+- **Low-Emphasis Personal Pause (`/settings`)**: Personal schedules from `my.kpi.ua` already exclude days without classes, so personal pause periods (`user_holiday_periods`) sit subtly at the bottom of `/settings` directly above `◀️ Назад` as `[ Пауза на канікули ]` (no extra body text unless at least one period is configured).
+- **Schedule Command Behavior**:
+  - **Group commands** (`/today`, `/tomorrow`, `/week`, `/group_today`, `/group_tomorrow`, `/group_week`, and inline navigation): When a target date (day view) or week (`offset == 0` with today paused, or all Mon–Sat days paused) matches a configured group period, the bot short-circuits **before** calling `api.campus.kpi.ua` and displays `🏖 Зараз канікули — занять немає!` with the active period range and standard navigation buttons. Partial holiday weeks filter out paused days.
+  - **Personal commands** (`/today`, `/tomorrow`, `/week` in DM; `/me_today`, `/me_tomorrow`, `/me_week` in groups): Show the same holiday message when an explicit personal pause period matches **or** automatically when the user's synced `user_lessons` has zero classes across the entire target calendar week (Mon–Sun). Free days inside an otherwise active study week continue showing `🎉 Пар немає — вихідний!`.
 
 ---
 

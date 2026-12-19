@@ -169,6 +169,7 @@ func (db *DB) DeleteBotGroup(ctx context.Context, id uuid.UUID) error {
 	_, _ = db.SQL.ExecContext(ctx, `DELETE FROM user_group_prompts WHERE group_id = ?`, id.String())
 	_, _ = db.SQL.ExecContext(ctx, `DELETE FROM bot_group_ping_users WHERE group_id = ?`, id.String())
 	_, _ = db.SQL.ExecContext(ctx, `DELETE FROM bot_group_ping_pending WHERE group_id = ?`, id.String())
+	_, _ = db.SQL.ExecContext(ctx, `DELETE FROM bot_group_holiday_periods WHERE group_id = ?`, id.String())
 	res, err := db.SQL.ExecContext(ctx, `DELETE FROM bot_groups WHERE id = ?`, id.String())
 	if err != nil {
 		return fmt.Errorf("deleting bot group: %w", err)
@@ -339,6 +340,37 @@ func (db *DB) GetActiveBotGroupsWithNotifications(ctx context.Context) ([]model.
 	`)
 	if err != nil {
 		return nil, fmt.Errorf("querying active bot groups with notifications: %w", err)
+	}
+	defer rows.Close()
+
+	var groups []model.BotGroup
+	for rows.Next() {
+		g, err := scanBotGroup(rows)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, g)
+	}
+	return groups, rows.Err()
+}
+
+// GetActiveBotGroupsWithNotificationsOnDate returns all groups with a bound
+// Telegram chat, notifications enabled, and no holiday period covering dateStr
+// (YYYY-MM-DD, Europe/Kyiv).
+func (db *DB) GetActiveBotGroupsWithNotificationsOnDate(ctx context.Context, dateStr string) ([]model.BotGroup, error) {
+	rows, err := db.SQL.QueryContext(ctx, `
+		SELECT `+botGroupColumns+`
+		FROM bot_groups
+		WHERE telegram_chat_id IS NOT NULL
+		  AND notifications_enabled = 1
+		  AND NOT EXISTS (
+		      SELECT 1 FROM bot_group_holiday_periods p
+		      WHERE p.group_id = bot_groups.id
+		        AND ? BETWEEN p.start_date AND p.end_date
+		  )
+	`, dateStr)
+	if err != nil {
+		return nil, fmt.Errorf("querying active bot groups with notifications on date: %w", err)
 	}
 	defer rows.Close()
 

@@ -21,6 +21,15 @@ type executeQueryRequest struct {
 	Query string `json:"query"`
 }
 
+func (h *handlers) getAdminStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := h.svc.DB().GetBotStats(r.Context())
+	if err != nil {
+		model.WriteError(w, http.StatusInternalServerError, model.ErrInternal, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
 func (h *handlers) getAdminTables(w http.ResponseWriter, r *http.Request) {
 	tables, err := h.svc.DB().GetTables(r.Context())
 	if err != nil {

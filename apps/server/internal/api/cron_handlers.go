@@ -101,6 +101,11 @@ func (h *CronHandler) HandleLessonAlerts(w http.ResponseWriter, r *http.Request)
 			"personal_alerts": result.PersonalAlertsSent,
 			"group_alerts":    result.GroupAlertsSent,
 		})
+		for _, tgID := range result.PersonalRecipientIDs {
+			if actorHash := h.telemetry.HashActor(tgID); actorHash != "" {
+				h.telemetry.ReportActionWithActor("cron_alert", "lesson_alert_delivery", http.StatusOK, 0, nil, actorHash)
+			}
+		}
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{

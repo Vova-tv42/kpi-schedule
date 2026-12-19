@@ -1,27 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { ensureSchema, getSQL } from '$lib/server/db';
+import { normalizeActorHash, sanitizeMetadata } from '$lib/server/telemetry';
 import type { RequestHandler } from './$types';
-
-// Strict field sanitizer to guarantee complete anonymity
-function sanitizeMetadata(raw: any): Record<string, any> | null {
-	if (!raw || typeof raw !== 'object') return null;
-	const clean: Record<string, any> = {};
-	const forbiddenKeys = ['user_id', 'telegram_id', 'chat_id', 'id', 'name', 'username', 'token', 'phone', 'email'];
-
-	for (const [k, v] of Object.entries(raw)) {
-		const lowerKey = k.toLowerCase();
-		if (forbiddenKeys.includes(lowerKey) || lowerKey.includes('token') || lowerKey.includes('id')) {
-			continue;
-		}
-		if (v && typeof v === 'object' && !Array.isArray(v)) {
-			clean[k] = sanitizeMetadata(v);
-		} else {
-			clean[k] = v;
-		}
-	}
-	return clean;
-}
 
 export const POST: RequestHandler = async ({ request }) => {
 	const expectedKey = env.ADMIN_INGEST_KEY || process.env.ADMIN_INGEST_KEY;
@@ -38,7 +19,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ success: false, error: 'Invalid JSON payload' }, { status: 400 });
 	}
 
-	const { action_type, action_name, status_code, duration_ms, metadata } = body;
+	const { action_type, action_name, status_code, duration_ms, metadata, actor_hash } = body;
 	if (!action_type || !action_name) {
 		return json({ success: false, error: 'action_type and action_name are required' }, { status: 400 });
 	}
@@ -47,11 +28,12 @@ export const POST: RequestHandler = async ({ request }) => {
 	const sql = getSQL();
 	const id = crypto.randomUUID();
 	const sanitized = sanitizeMetadata(metadata);
+	const actorHash = normalizeActorHash(actor_hash);
 	const statusCode = typeof status_code === 'number' ? status_code : 200;
 	const duration = typeof duration_ms === 'number' ? duration_ms : 0;
 
 	await sql`
-		INSERT INTO recent_actions (id, action_type, action_name, status_code, duration_ms, metadata, created_at)
+		INSERT INTO recent_actions (id, action_type, action_name, status_code, duration_ms, metadata, actor_hash, created_at)
 		VALUES (
 			${id},
 			${String(action_type)},
@@ -59,6 +41,7 @@ export const POST: RequestHandler = async ({ request }) => {
 			${statusCode},
 			${duration},
 			${sanitized ? JSON.stringify(sanitized) : null}::jsonb,
+			${actorHash},
 			NOW()
 		);
 	`;

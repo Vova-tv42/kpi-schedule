@@ -62,12 +62,25 @@ func (b *Bot) renderDay(ctx context.Context, telegramID int64, date time.Time, c
 		return "", gotgbot.InlineKeyboardMarkup{}, false, uErr
 	}
 
+	// Check explicit personal holiday period first (no Campus API or lesson queries).
+	if period, hErr := b.db.FindActiveUserHolidayPeriod(ctx, user.ID, date.Format("2006-01-02")); hErr == nil && period != nil {
+		return formatHolidayDay(date, "", callerName, period, false), dayKeyboard(date, telegramID), true, nil
+	}
+
 	view, vErr := b.svc.BuildDay(ctx, user, date)
 	if vErr != nil {
 		if errors.Is(vErr, api.ErrNoScheduleData) {
 			return noScheduleText, gotgbot.InlineKeyboardMarkup{}, false, api.ErrNoScheduleData
 		}
 		return "", gotgbot.InlineKeyboardMarkup{}, false, vErr
+	}
+
+	// Automatically show the holiday message when the entire calendar week is empty.
+	if view.IsDayOff {
+		monUTC, sunUTC := calendarWeekBounds(date)
+		if weekLessons, wErr := b.db.GetLessonsByDateRange(ctx, user.ID, monUTC, sunUTC); wErr == nil && len(weekLessons) == 0 {
+			return formatHolidayDay(date, "", callerName, nil, view.Stale), dayKeyboard(date, telegramID), true, nil
+		}
 	}
 
 	lines := make([]lessonLine, 0, len(view.Lessons))
@@ -113,7 +126,28 @@ func (b *Bot) renderWeek(ctx context.Context, telegramID int64, offset int, call
 		return "", gotgbot.InlineKeyboardMarkup{}, false, uErr
 	}
 
-	parity, pErr := b.svc.ResolveWeekParity(ctx, time.Now().AddDate(0, 0, 7*offset))
+	now := nowKyiv()
+	holidays, _ := b.db.GetUserHolidayPeriods(ctx, user.ID)
+	if period, isHol := isWeekHoliday(holidays, now, offset); isHol {
+		return formatHolidayWeek("", callerName, period, false), weekKeyboard(offset, telegramID), true, nil
+	}
+
+	hasData, stale, _, fErr := b.svc.ScheduleFreshness(ctx, user)
+	if fErr != nil {
+		return "", gotgbot.InlineKeyboardMarkup{}, false, fErr
+	}
+	if !hasData {
+		return noScheduleText, gotgbot.InlineKeyboardMarkup{}, false, api.ErrNoScheduleData
+	}
+
+	// Check the exact target calendar week before BuildWeek (whose scan window
+	// spans multiple weeks and would otherwise surface ended-semester classes).
+	monUTC, sunUTC := calendarWeekBounds(now.AddDate(0, 0, 7*offset))
+	if weekLessons, wErr := b.db.GetLessonsByDateRange(ctx, user.ID, monUTC, sunUTC); wErr == nil && len(weekLessons) == 0 {
+		return formatHolidayWeek("", callerName, nil, stale), weekKeyboard(offset, telegramID), true, nil
+	}
+
+	parity, pErr := b.svc.ResolveWeekParity(ctx, now.AddDate(0, 0, 7*offset))
 	if pErr != nil {
 		return "", gotgbot.InlineKeyboardMarkup{}, false, pErr
 	}
@@ -153,6 +187,14 @@ func (b *Bot) renderWeek(ctx context.Context, telegramID int64, offset int, call
 		days = append(days, weekDayLine{DayName: d.DayName, Lessons: lessons})
 	}
 
+	if len(holidays) > 0 {
+		var matched *model.HolidayPeriod
+		days, matched = filterHolidayWeekDays(days, holidays, monUTC)
+		if len(days) == 0 && matched != nil {
+			return formatHolidayWeek("", callerName, matched, view.Stale), weekKeyboard(offset, telegramID), true, nil
+		}
+	}
+
 	info := weekInfo{
 		WeekNumber:       block.WeekNumber,
 		EnrichmentStatus: view.EnrichmentStatus,
@@ -168,6 +210,10 @@ func (b *Bot) renderWeek(ctx context.Context, telegramID int64, offset int, call
 func (b *Bot) renderGroupDay(ctx context.Context, group model.BotGroup, date time.Time) (text string, kb gotgbot.InlineKeyboardMarkup, hasKeyboard bool, err error) {
 	var groupIDPtr *uuid.UUID
 	if group.ID != uuid.Nil {
+		// Short-circuit before any Campus API call when the group is paused on date.
+		if period, hErr := b.db.FindActiveGroupHolidayPeriod(ctx, group.ID, date.Format("2006-01-02")); hErr == nil && period != nil {
+			return formatHolidayDay(date, group.AcademicGroupName, "", period, false), groupDayKeyboard(date, group.AcademicGroupID), true, nil
+		}
 		groupIDPtr = &group.ID
 	}
 	view, vErr := b.svc.BuildGroupDay(ctx, groupIDPtr, group.AcademicGroupID, date)
@@ -209,7 +255,16 @@ func (b *Bot) renderGroupDay(ctx context.Context, group model.BotGroup, date tim
 
 // renderGroupWeek renders a group's schedule for a full academic week.
 func (b *Bot) renderGroupWeek(ctx context.Context, group model.BotGroup, offset int) (text string, kb gotgbot.InlineKeyboardMarkup, hasKeyboard bool, err error) {
-	parity, pErr := b.svc.ResolveWeekParity(ctx, time.Now().AddDate(0, 0, 7*offset))
+	now := nowKyiv()
+	var holidays []model.HolidayPeriod
+	if group.ID != uuid.Nil {
+		holidays, _ = b.db.GetGroupHolidayPeriods(ctx, group.ID)
+		if period, isHol := isWeekHoliday(holidays, now, offset); isHol {
+			return formatHolidayWeek(group.AcademicGroupName, "", period, false), groupWeekKeyboard(offset, group.AcademicGroupID), true, nil
+		}
+	}
+
+	parity, pErr := b.svc.ResolveWeekParity(ctx, now.AddDate(0, 0, 7*offset))
 	if pErr != nil {
 		return "", gotgbot.InlineKeyboardMarkup{}, false, pErr
 	}
@@ -248,6 +303,15 @@ func (b *Bot) renderGroupWeek(ctx context.Context, group model.BotGroup, offset 
 			lessons = append(lessons, line)
 		}
 		days = append(days, weekDayLine{DayName: d.DayName, Lessons: lessons})
+	}
+
+	if len(holidays) > 0 {
+		monUTC, _ := calendarWeekBounds(now.AddDate(0, 0, 7*offset))
+		var matched *model.HolidayPeriod
+		days, matched = filterHolidayWeekDays(days, holidays, monUTC)
+		if len(days) == 0 && matched != nil {
+			return formatHolidayWeek(group.AcademicGroupName, "", matched, false), groupWeekKeyboard(offset, group.AcademicGroupID), true, nil
+		}
 	}
 
 	info := weekInfo{
@@ -376,7 +440,8 @@ func (b *Bot) showGroupConfigScreen(bot *gotgbot.Bot, chatID int64, groupID uuid
 		return sendErr
 	}
 	isCreator := group.CreatorTelegramID == chatID
-	text := formatGroupConfig(group, notice, isCreator)
+	holidays, _ := b.db.GetGroupHolidayPeriods(reqCtx, group.ID)
+	text := formatGroupConfig(group, notice, isCreator, holidays...)
 	kb := groupConfigKeyboard(group, isCreator)
 	_, sendErr := bot.SendMessage(chatID, text, &gotgbot.SendMessageOpts{
 		ParseMode:          "HTML",
@@ -459,7 +524,7 @@ func (b *Bot) cmdMeToday(bot *gotgbot.Bot, ctx *ext.Context) error {
 		callerName = formatUserName(ctx.EffectiveUser)
 	}
 
-	text, kb, hasKeyboard, err := b.renderDay(context.Background(), ctx.EffectiveUser.Id, time.Now(), callerName)
+	text, kb, hasKeyboard, err := b.renderDay(context.Background(), ctx.EffectiveUser.Id, nowKyiv(), callerName)
 	if err != nil {
 		if errors.Is(err, ErrNotLinked) {
 			msg := notLinkedText
@@ -490,7 +555,7 @@ func (b *Bot) cmdMeTomorrow(bot *gotgbot.Bot, ctx *ext.Context) error {
 		callerName = formatUserName(ctx.EffectiveUser)
 	}
 
-	tomorrow := time.Now().AddDate(0, 0, 1)
+	tomorrow := nowKyiv().AddDate(0, 0, 1)
 	text, kb, hasKeyboard, err := b.renderDay(context.Background(), ctx.EffectiveUser.Id, tomorrow, callerName)
 	if err != nil {
 		if errors.Is(err, ErrNotLinked) {
@@ -685,7 +750,7 @@ func (b *Bot) cmdGroupToday(bot *gotgbot.Bot, ctx *ext.Context) error {
 		return sendErr
 	}
 
-	text, kb, hasKeyboard, rErr := b.renderGroupDay(reqCtx, group, time.Now())
+	text, kb, hasKeyboard, rErr := b.renderGroupDay(reqCtx, group, nowKyiv())
 	if rErr != nil {
 		slog.Error("rendering group day", "error", rErr, "group", group.AcademicGroupName)
 		_, sendErr := bot.SendMessage(ctx.EffectiveChat.Id, genericErrorText, nil)
@@ -712,7 +777,7 @@ func (b *Bot) cmdGroupTomorrow(bot *gotgbot.Bot, ctx *ext.Context) error {
 		return sendErr
 	}
 
-	tomorrow := time.Now().AddDate(0, 0, 1)
+	tomorrow := nowKyiv().AddDate(0, 0, 1)
 	text, kb, hasKeyboard, rErr := b.renderGroupDay(reqCtx, group, tomorrow)
 	if rErr != nil {
 		slog.Error("rendering group day for /group_tomorrow", "error", rErr, "group", group.AcademicGroupName)
@@ -921,6 +986,13 @@ func (b *Bot) cmdPing(bot *gotgbot.Bot, ctx *ext.Context) error {
 func (b *Bot) handleGroupInput(bot *gotgbot.Bot, ctx *ext.Context, prompt *model.GroupPrompt, rawInput string) error {
 	reqCtx := context.Background()
 
+	if prompt.Action == "add_group_holiday" && prompt.GroupID != nil {
+		return b.handleGroupHolidayInput(bot, ctx, prompt, rawInput)
+	}
+	if prompt.Action == "add_user_holiday" {
+		return b.handleUserHolidayInput(bot, ctx, prompt, rawInput)
+	}
+
 	if prompt.Action == "add_ping_users" && prompt.GroupID != nil {
 		valid, bots, invalid := parseUsernames(rawInput)
 		_ = b.db.ClearGroupPrompt(reqCtx, ctx.EffectiveUser.Id)
@@ -1100,8 +1172,9 @@ func (b *Bot) handleGroupInput(bot *gotgbot.Bot, ctx *ext.Context, prompt *model
 			return nil
 		}
 		isCreator := updated.CreatorTelegramID == ctx.EffectiveUser.Id
+		holidays, _ := b.db.GetGroupHolidayPeriods(reqCtx, updated.ID)
 		notice := fmt.Sprintf("✅ Академічну групу змінено на <b>%s</b>!", html.EscapeString(updated.AcademicGroupName))
-		text := formatGroupConfig(updated, notice, isCreator)
+		text := formatGroupConfig(updated, notice, isCreator, holidays...)
 		kb := groupConfigKeyboard(updated, isCreator)
 		opts := &gotgbot.EditMessageTextOpts{
 			ChatId:             ctx.EffectiveChat.Id,
@@ -1208,48 +1281,78 @@ func (b *Bot) onTextMessage(bot *gotgbot.Bot, ctx *ext.Context) error {
 		}
 	}
 
-	// 2. Check active group input prompt
-	grpPrompt, err := b.db.GetGroupPrompt(reqCtx, ctx.EffectiveUser.Id)
-	if err != nil {
-		slog.Error("checking group prompt", "error", err, "telegram_id", ctx.EffectiveUser.Id)
-		return nil
-	}
-	if grpPrompt != nil {
-		if _, delErr := bot.DeleteMessage(ctx.EffectiveChat.Id, msg.MessageId, nil); delErr != nil {
-			slog.Warn("could not delete user group prompt message", "error", delErr)
-		}
-		if strings.HasPrefix(msg.Text, "/") {
-			_ = b.db.ClearGroupPrompt(reqCtx, ctx.EffectiveUser.Id)
+	// 2. Check active group/settings input prompt and URL input prompt (DM-only,
+	// so an open DM prompt never intercepts or deletes messages in a group chat).
+	if !isGroupChat(ctx.EffectiveChat) {
+		grpPrompt, err := b.db.GetGroupPrompt(reqCtx, ctx.EffectiveUser.Id)
+		if err != nil {
+			slog.Error("checking group prompt", "error", err, "telegram_id", ctx.EffectiveUser.Id)
 			return nil
 		}
-		return b.handleGroupInput(bot, ctx, grpPrompt, strings.TrimSpace(msg.Text))
-	}
+		if grpPrompt != nil {
+			if _, delErr := bot.DeleteMessage(ctx.EffectiveChat.Id, msg.MessageId, nil); delErr != nil {
+				slog.Warn("could not delete user group prompt message", "error", delErr)
+			}
+			if strings.HasPrefix(msg.Text, "/") {
+				_ = b.db.ClearGroupPrompt(reqCtx, ctx.EffectiveUser.Id)
+				return nil
+			}
+			return b.handleGroupInput(bot, ctx, grpPrompt, strings.TrimSpace(msg.Text))
+		}
 
-	// 3. Check active URL input prompt
-	prompt, err := b.db.GetURLPrompt(reqCtx, ctx.EffectiveUser.Id)
-	if err != nil {
-		slog.Error("checking url prompt", "error", err, "telegram_id", ctx.EffectiveUser.Id)
-		return nil
-	}
-	if prompt == nil {
-		return nil
-	}
+		// 3. Check active URL input prompt
+		prompt, err := b.db.GetURLPrompt(reqCtx, ctx.EffectiveUser.Id)
+		if err != nil {
+			slog.Error("checking url prompt", "error", err, "telegram_id", ctx.EffectiveUser.Id)
+			return nil
+		}
+		if prompt == nil {
+			return nil
+		}
 
-	// Delete user message immediately to avoid chat pollution
-	if _, err := bot.DeleteMessage(ctx.EffectiveChat.Id, msg.MessageId, nil); err != nil {
-		slog.Warn("could not delete user url message", "error", err, "chat_id", ctx.EffectiveChat.Id, "message_id", msg.MessageId)
-	}
+		// Delete user message immediately to avoid chat pollution
+		if _, err := bot.DeleteMessage(ctx.EffectiveChat.Id, msg.MessageId, nil); err != nil {
+			slog.Warn("could not delete user url message", "error", err, "chat_id", ctx.EffectiveChat.Id, "message_id", msg.MessageId)
+		}
 
-	if strings.HasPrefix(msg.Text, "/") {
+		if strings.HasPrefix(msg.Text, "/") {
+			_ = b.db.ClearURLPrompt(reqCtx, ctx.EffectiveUser.Id)
+			return nil
+		}
+
+		rawURL := strings.TrimSpace(msg.Text)
+		hash := lessonHash(prompt.SubjectNorm, prompt.Tag)
+		if !isValidURL(rawURL) {
+			text := formatURLPrompt(prompt.SubjectName, prompt.Tag, "", "", "Некоректне посилання. Будь ласка, надішли дійсне посилання (наприклад: https://zoom.us/j/...):")
+			kb := urlPromptKeyboard(false, hash)
+			opts := &gotgbot.EditMessageTextOpts{
+				ChatId:             ctx.EffectiveChat.Id,
+				MessageId:          prompt.PromptMessageID,
+				Text:               text,
+				ParseMode:          "HTML",
+				ReplyMarkup:        kb,
+				LinkPreviewOptions: &gotgbot.LinkPreviewOptions{IsDisabled: true},
+			}
+			_, _, _ = bot.EditMessageText(opts)
+			return nil
+		}
+
+		if err := b.db.SetLessonURL(reqCtx, prompt.UserID, prompt.SubjectNorm, prompt.Tag, rawURL); err != nil {
+			slog.Error("saving lesson url", "error", err, "telegram_id", ctx.EffectiveUser.Id)
+			return nil
+		}
 		_ = b.db.ClearURLPrompt(reqCtx, ctx.EffectiveUser.Id)
-		return nil
-	}
 
-	rawURL := strings.TrimSpace(msg.Text)
-	hash := lessonHash(prompt.SubjectNorm, prompt.Tag)
-	if !isValidURL(rawURL) {
-		text := formatURLPrompt(prompt.SubjectName, prompt.Tag, "", "", "Некоректне посилання. Будь ласка, надішли дійсне посилання (наприклад: https://zoom.us/j/...):")
-		kb := urlPromptKeyboard(false, hash)
+		lessons, err := b.db.GetUniqueScheduleLessons(reqCtx, prompt.UserID)
+		if err != nil {
+			slog.Error("fetching unique lessons after url save", "error", err, "telegram_id", ctx.EffectiveUser.Id)
+			return nil
+		}
+
+		notice := fmt.Sprintf("✅ Посилання для «<b>%s (%s)</b>» збережено!", html.EscapeString(prompt.SubjectName), tagAbbr(prompt.Tag))
+		text := formatLessonsMenu(lessons, notice)
+		kb := urlsKeyboard(lessons)
+
 		opts := &gotgbot.EditMessageTextOpts{
 			ChatId:             ctx.EffectiveChat.Id,
 			MessageId:          prompt.PromptMessageID,
@@ -1259,34 +1362,7 @@ func (b *Bot) onTextMessage(bot *gotgbot.Bot, ctx *ext.Context) error {
 			LinkPreviewOptions: &gotgbot.LinkPreviewOptions{IsDisabled: true},
 		}
 		_, _, _ = bot.EditMessageText(opts)
-		return nil
 	}
-
-	if err := b.db.SetLessonURL(reqCtx, prompt.UserID, prompt.SubjectNorm, prompt.Tag, rawURL); err != nil {
-		slog.Error("saving lesson url", "error", err, "telegram_id", ctx.EffectiveUser.Id)
-		return nil
-	}
-	_ = b.db.ClearURLPrompt(reqCtx, ctx.EffectiveUser.Id)
-
-	lessons, err := b.db.GetUniqueScheduleLessons(reqCtx, prompt.UserID)
-	if err != nil {
-		slog.Error("fetching unique lessons after url save", "error", err, "telegram_id", ctx.EffectiveUser.Id)
-		return nil
-	}
-
-	notice := fmt.Sprintf("✅ Посилання для «<b>%s (%s)</b>» збережено!", html.EscapeString(prompt.SubjectName), tagAbbr(prompt.Tag))
-	text := formatLessonsMenu(lessons, notice)
-	kb := urlsKeyboard(lessons)
-
-	opts := &gotgbot.EditMessageTextOpts{
-		ChatId:             ctx.EffectiveChat.Id,
-		MessageId:          prompt.PromptMessageID,
-		Text:               text,
-		ParseMode:          "HTML",
-		ReplyMarkup:        kb,
-		LinkPreviewOptions: &gotgbot.LinkPreviewOptions{IsDisabled: true},
-	}
-	_, _, _ = bot.EditMessageText(opts)
 	return nil
 }
 
@@ -1327,10 +1403,13 @@ func (b *Bot) cmdSettings(bot *gotgbot.Bot, ctx *ext.Context) error {
 		return err
 	}
 
-	user, err := b.upsertUser(context.Background(), ctx.EffectiveUser.Id)
+	reqCtx := context.Background()
+	_ = b.db.ClearGroupPrompt(reqCtx, ctx.EffectiveUser.Id)
+	user, err := b.upsertUser(reqCtx, ctx.EffectiveUser.Id)
 	if err != nil {
 		return err
 	}
-	return sendScreen(bot, ctx.EffectiveChat.Id, formatUserSettings(user), userSettingsKeyboard(user), true)
+	holidays, _ := b.db.GetUserHolidayPeriods(reqCtx, user.ID)
+	return sendScreen(bot, ctx.EffectiveChat.Id, formatUserSettings(user, holidays...), userSettingsKeyboard(user, holidays...), true)
 }
 
