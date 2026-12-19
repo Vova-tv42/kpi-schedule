@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,16 +130,37 @@ func (h *handlers) postAuthPairGenerate(w http.ResponseWriter, r *http.Request) 
 // POST /api/v1/auth/pair/verify
 // Public/Extension endpoint: exchanges 6-digit code for a permanent client auth_token
 func (h *handlers) postAuthPairVerify(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxSyncBodyBytes)
 	var req pairVerifyRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.PairCode) == "" {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			model.WriteError(w, http.StatusRequestEntityTooLarge, model.ErrInvalidRequest, "request body too large")
+			return
+		}
 		model.WriteError(w, http.StatusBadRequest, model.ErrInvalidRequest, "pair_code is required")
 		return
+	}
+	if strings.TrimSpace(req.PairCode) == "" {
+		model.WriteError(w, http.StatusBadRequest, model.ErrInvalidRequest, "pair_code is required")
+		return
+	}
+
+	clientIP := resolvedClientIP(r)
+	if h.pairCodeFailLimiter != nil {
+		if ok, retryAfter := h.pairCodeFailLimiter.Check(clientIP); !ok {
+			writeRateLimited(w, retryAfter, "too many invalid pairing attempts, try again later")
+			return
+		}
 	}
 
 	code := strings.ReplaceAll(strings.TrimSpace(req.PairCode), "-", "")
 	telegramID, err := h.svc.db.VerifyAndConsumePairingCode(r.Context(), code)
 	if err != nil {
 		if errors.Is(err, storage.ErrInvalidOrExpiredCode) {
+			if h.pairCodeFailLimiter != nil {
+				h.pairCodeFailLimiter.Record(clientIP)
+			}
 			model.WriteError(w, http.StatusUnauthorized, model.ErrUnauthorized, "invalid or expired pairing code")
 			return
 		}
@@ -306,60 +328,69 @@ func parseRawFullCalendarEvents(events []rawFullCalendarEventDTO) ([]model.Parse
 
 func (h *handlers) resolveSyncUser(
 	ctx context.Context,
+	clientIP string,
 	pairCode, authToken, headerToken string,
 	telegramID int64,
 	internalTokenHeader string,
-) (model.User, int, string, error) {
+) (user model.User, usedInternal bool, status int, errCode string, retryAfter time.Duration, err error) {
 	if pairCode != "" {
+		if h.pairCodeFailLimiter != nil {
+			if ok, wait := h.pairCodeFailLimiter.Check(clientIP); !ok {
+				return model.User{}, false, http.StatusTooManyRequests, model.ErrRateLimited, wait, errors.New("too many invalid pairing attempts, try again later")
+			}
+		}
 		code := strings.ReplaceAll(strings.TrimSpace(pairCode), "-", "")
 		tid, pairErr := h.svc.db.VerifyAndConsumePairingCode(ctx, code)
 		if pairErr != nil {
 			if errors.Is(pairErr, storage.ErrInvalidOrExpiredCode) {
-				return model.User{}, http.StatusUnauthorized, model.ErrUnauthorized, errors.New("invalid or expired pairing code")
+				if h.pairCodeFailLimiter != nil {
+					h.pairCodeFailLimiter.Record(clientIP)
+				}
+				return model.User{}, false, http.StatusUnauthorized, model.ErrUnauthorized, 0, errors.New("invalid or expired pairing code")
 			}
-			return model.User{}, http.StatusInternalServerError, model.ErrInternal, pairErr
+			return model.User{}, false, http.StatusInternalServerError, model.ErrInternal, 0, pairErr
 		}
-		user, err := h.svc.db.UpsertUser(ctx, tid, nil, nil)
-		if err != nil {
-			return model.User{}, http.StatusInternalServerError, model.ErrInternal, err
+		u, uErr := h.svc.db.UpsertUser(ctx, tid, nil, nil)
+		if uErr != nil {
+			return model.User{}, false, http.StatusInternalServerError, model.ErrInternal, 0, uErr
 		}
-		return user, http.StatusOK, "", nil
+		return u, false, http.StatusOK, "", 0, nil
 	}
 
 	if authToken != "" {
-		user, err := h.svc.db.GetUserByToken(ctx, strings.TrimSpace(authToken))
-		if err != nil {
-			if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrInvalidToken) {
-				return model.User{}, http.StatusUnauthorized, model.ErrUnauthorized, errors.New("invalid user or token")
+		u, uErr := h.svc.db.GetUserByToken(ctx, strings.TrimSpace(authToken))
+		if uErr != nil {
+			if errors.Is(uErr, storage.ErrNotFound) || errors.Is(uErr, storage.ErrInvalidToken) {
+				return model.User{}, false, http.StatusUnauthorized, model.ErrUnauthorized, 0, errors.New("invalid user or token")
 			}
-			return model.User{}, http.StatusInternalServerError, model.ErrInternal, err
+			return model.User{}, false, http.StatusInternalServerError, model.ErrInternal, 0, uErr
 		}
-		return user, http.StatusOK, "", nil
+		return u, false, http.StatusOK, "", 0, nil
 	}
 
 	if headerToken != "" {
-		user, err := h.svc.db.GetUserByToken(ctx, strings.TrimSpace(headerToken))
-		if err != nil {
-			if errors.Is(err, storage.ErrNotFound) || errors.Is(err, storage.ErrInvalidToken) {
-				return model.User{}, http.StatusUnauthorized, model.ErrUnauthorized, errors.New("invalid user or token")
+		u, uErr := h.svc.db.GetUserByToken(ctx, strings.TrimSpace(headerToken))
+		if uErr != nil {
+			if errors.Is(uErr, storage.ErrNotFound) || errors.Is(uErr, storage.ErrInvalidToken) {
+				return model.User{}, false, http.StatusUnauthorized, model.ErrUnauthorized, 0, errors.New("invalid user or token")
 			}
-			return model.User{}, http.StatusInternalServerError, model.ErrInternal, err
+			return model.User{}, false, http.StatusInternalServerError, model.ErrInternal, 0, uErr
 		}
-		return user, http.StatusOK, "", nil
+		return u, false, http.StatusOK, "", 0, nil
 	}
 
 	if telegramID != 0 && h.internalToken != "" && subtle.ConstantTimeCompare([]byte(internalTokenHeader), []byte(h.internalToken)) == 1 {
-		user, err := h.svc.db.GetUserByTelegramID(ctx, telegramID)
-		if errors.Is(err, storage.ErrNotFound) {
-			user, err = h.svc.db.UpsertUser(ctx, telegramID, nil, nil)
+		u, uErr := h.svc.db.GetUserByTelegramID(ctx, telegramID)
+		if errors.Is(uErr, storage.ErrNotFound) {
+			u, uErr = h.svc.db.UpsertUser(ctx, telegramID, nil, nil)
 		}
-		if err != nil {
-			return model.User{}, http.StatusInternalServerError, model.ErrInternal, err
+		if uErr != nil {
+			return model.User{}, false, http.StatusInternalServerError, model.ErrInternal, 0, uErr
 		}
-		return user, http.StatusOK, "", nil
+		return u, true, http.StatusOK, "", 0, nil
 	}
 
-	return model.User{}, http.StatusUnauthorized, model.ErrAuthRequired, errors.New("authentication required (pair_code, auth_token, or valid internal token)")
+	return model.User{}, false, http.StatusUnauthorized, model.ErrAuthRequired, 0, errors.New("authentication required (pair_code, auth_token, or valid internal token)")
 }
 
 func (h *handlers) ingestAndStoreLessons(
@@ -486,8 +517,14 @@ func (h *handlers) ingestAndStoreLessons(
 // Ingestion endpoint for the browser extension
 func (h *handlers) postScheduleSync(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	r.Body = http.MaxBytesReader(w, r.Body, maxSyncBodyBytes)
 	var req scheduleSyncRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			model.WriteError(w, http.StatusRequestEntityTooLarge, model.ErrInvalidRequest, "request body too large")
+			return
+		}
 		if h.telemetry != nil {
 			h.telemetry.ReportAction("extension_sync", "schedule_sync", http.StatusBadRequest, time.Since(start).Milliseconds(), nil)
 		}
@@ -495,8 +532,9 @@ func (h *handlers) postScheduleSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, status, errCode, err := h.resolveSyncUser(
+	user, usedInternal, status, errCode, retryAfter, err := h.resolveSyncUser(
 		r.Context(),
+		resolvedClientIP(r),
 		req.PairCode,
 		req.AuthToken,
 		r.Header.Get("X-User-Token"),
@@ -504,8 +542,19 @@ func (h *handlers) postScheduleSync(w http.ResponseWriter, r *http.Request) {
 		r.Header.Get("X-Internal-Token"),
 	)
 	if err != nil {
+		if status == http.StatusTooManyRequests {
+			writeRateLimited(w, retryAfter, err.Error())
+			return
+		}
 		model.WriteError(w, status, errCode, err.Error())
 		return
+	}
+
+	if !usedInternal && h.userSyncLimiter != nil {
+		if ok, wait := h.userSyncLimiter.Allow(strconv.FormatInt(user.TelegramID, 10)); !ok {
+			writeRateLimited(w, wait, "too many schedule sync requests, try again later")
+			return
+		}
 	}
 
 	if len(req.Lessons) == 0 {
@@ -548,8 +597,14 @@ func (h *handlers) postScheduleSync(w http.ResponseWriter, r *http.Request) {
 // Ingestion endpoint for browser console script (accepts raw FullCalendar event array)
 func (h *handlers) postScheduleRawSync(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	r.Body = http.MaxBytesReader(w, r.Body, maxSyncBodyBytes)
 	var req scheduleRawSyncRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			model.WriteError(w, http.StatusRequestEntityTooLarge, model.ErrInvalidRequest, "request body too large")
+			return
+		}
 		if h.telemetry != nil {
 			h.telemetry.ReportAction("console_sync", "schedule_raw_sync", http.StatusBadRequest, time.Since(start).Milliseconds(), nil)
 		}
@@ -557,8 +612,9 @@ func (h *handlers) postScheduleRawSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, status, errCode, err := h.resolveSyncUser(
+	user, usedInternal, status, errCode, retryAfter, err := h.resolveSyncUser(
 		r.Context(),
+		resolvedClientIP(r),
 		req.PairCode,
 		req.AuthToken,
 		r.Header.Get("X-User-Token"),
@@ -566,8 +622,19 @@ func (h *handlers) postScheduleRawSync(w http.ResponseWriter, r *http.Request) {
 		r.Header.Get("X-Internal-Token"),
 	)
 	if err != nil {
+		if status == http.StatusTooManyRequests {
+			writeRateLimited(w, retryAfter, err.Error())
+			return
+		}
 		model.WriteError(w, status, errCode, err.Error())
 		return
+	}
+
+	if !usedInternal && h.userSyncLimiter != nil {
+		if ok, wait := h.userSyncLimiter.Allow(strconv.FormatInt(user.TelegramID, 10)); !ok {
+			writeRateLimited(w, wait, "too many schedule sync requests, try again later")
+			return
+		}
 	}
 
 	if len(req.Events) == 0 {

@@ -84,9 +84,10 @@ envisioned request shape once the sync endpoint exists.
 
 ## 4. Security & Privacy Guarantees
 
-1. **Short-Lived Pairing Codes**:
+1. **Short-Lived Pairing Codes & Tiered Rate Limiting**:
    - Pairing codes expire after 10 minutes and can only be used once.
-   - Brute-force rate limiting: 5 attempts per IP / Telegram user before cooldown.
+   - Brute-force rate limiting: **5 failed attempts per 5 minutes per real client IP** (shared across `/auth/pair/verify`, `/schedule/sync`, and `/schedule/raw-sync`; valid codes do not count as failures so students sharing dorm/campus Wi-Fi are not blocked).
+   - Per-user sync cap: **10 syncs per 5 minutes per Telegram user** (plus a 30 req/min per-IP DoS backstop and 2 MiB max payload size).
 
 2. **Nothing Sensitive Ever Reaches the Server**:
    - No cookies, tokens, or passwords are ever transmitted. The server only ever receives

@@ -2,17 +2,21 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"kpi-schedule-bot/server/internal/ratelimit"
 	"kpi-schedule-bot/server/internal/telemetry"
 )
 
 type handlers struct {
-	svc           *Service
-	internalToken string
-	telemetry     *telemetry.Client
+	svc                 *Service
+	internalToken       string
+	telemetry           *telemetry.Client
+	pairCodeFailLimiter *ratelimit.WindowLimiter
+	userSyncLimiter     *ratelimit.WindowLimiter
 }
 
 // RouterOpts holds optional dependencies and configuration for NewRouterWithOpts.
@@ -21,6 +25,7 @@ type RouterOpts struct {
 	CronHandler            *CronHandler
 	AdminSecret            string
 	Telemetry              *telemetry.Client
+	TrustedIPHeader        string
 }
 
 // NewRouter builds the full /api/v1 route tree. Optional telegramWebhookHandler
@@ -38,22 +43,24 @@ func NewRouter(svc *Service, internalToken string, telegramWebhookHandler ...htt
 // NewRouterWithOpts builds the route tree with explicit options.
 func NewRouterWithOpts(svc *Service, internalToken string, opts RouterOpts) http.Handler {
 	h := &handlers{
-		svc:           svc,
-		internalToken: internalToken,
-		telemetry:     opts.Telemetry,
+		svc:                 svc,
+		internalToken:       internalToken,
+		telemetry:           opts.Telemetry,
+		pairCodeFailLimiter: ratelimit.NewWindowLimiter(5, 5*time.Minute),
+		userSyncLimiter:     ratelimit.NewWindowLimiter(10, 5*time.Minute),
 	}
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
 	r.Use(corsMiddleware())
-	// ClientIPFromRemoteAddr, not the deprecated RealIP: this server isn't
-	// known to sit behind any particular reverse proxy yet (hosting is
-	// deliberately undecided, see docs/project-repository.md §4.2), and
-	// RealIP blindly trusts X-Forwarded-For/X-Real-IP from anyone, which
-	// would let a client spoof its way around ipRateLimitMiddleware
-	// entirely. Switch to middleware.ClientIPFromXFF(trustedProxyCIDR) (or
-	// ClientIPFromHeader for a known CDN) once a specific host is chosen.
-	r.Use(middleware.ClientIPFromRemoteAddr)
+	// Resolve the real client IP from a reverse-proxy header only when
+	// explicitly configured (e.g. Fly-Client-IP on Fly.io). Otherwise read
+	// the raw TCP peer so untrusted clients cannot spoof forwarding headers.
+	if opts.TrustedIPHeader != "" {
+		r.Use(middleware.ClientIPFromHeader(opts.TrustedIPHeader))
+	} else {
+		r.Use(middleware.ClientIPFromRemoteAddr)
+	}
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 
@@ -100,35 +107,36 @@ func NewRouterWithOpts(svc *Service, internalToken string, opts RouterOpts) http
 			})
 		})
 
-		// Rate-limit incoming requests
+		// Public extension and console script endpoints (authenticated via pair_code or user_token in payload/header).
+		// Guarded by a NAT-friendly per-IP DoS backstop; pairing brute-force and per-user sync caps run in handlers.
 		r.Group(func(r chi.Router) {
-			r.Use(ipRateLimitMiddleware())
+			r.Use(publicIPRateLimitMiddleware())
 
-			// Public extension and console script endpoints (authenticated via pair_code or user_token in payload/header)
 			r.Post("/auth/pair/verify", h.postAuthPairVerify)
 			r.Post("/schedule/sync", h.postScheduleSync)
 			r.Post("/schedule/raw-sync", h.postScheduleRawSync)
+		})
 
-			// Protected internal routes (require X-Internal-Token, e.g. for bot / admin calls)
-			r.Group(func(r chi.Router) {
-				r.Use(internalTokenMiddleware(internalToken))
+		// Protected internal routes (require X-Internal-Token, e.g. for bot / admin calls).
+		// Exempt from public IP rate limiting because callers authenticate with a high-entropy shared secret.
+		r.Group(func(r chi.Router) {
+			r.Use(internalTokenMiddleware(internalToken))
 
-				r.Route("/auth", func(r chi.Router) {
-					r.Post("/pair/generate", h.postAuthPairGenerate)
-					r.Get("/status/{telegramId}", h.getAuthStatus)
-					r.Delete("/unlink/{telegramId}", h.deleteAuthUnlink)
-				})
-
-				r.Route("/schedule", func(r chi.Router) {
-					r.Get("/today", h.getScheduleToday)
-					r.Get("/tomorrow", h.getScheduleTomorrow)
-					r.Get("/date", h.getScheduleDate)
-					r.Get("/week", h.getScheduleWeek)
-				})
-
-				r.Get("/groups", h.getGroups)
-				r.Get("/time/current", h.getTimeCurrent)
+			r.Route("/auth", func(r chi.Router) {
+				r.Post("/pair/generate", h.postAuthPairGenerate)
+				r.Get("/status/{telegramId}", h.getAuthStatus)
+				r.Delete("/unlink/{telegramId}", h.deleteAuthUnlink)
 			})
+
+			r.Route("/schedule", func(r chi.Router) {
+				r.Get("/today", h.getScheduleToday)
+				r.Get("/tomorrow", h.getScheduleTomorrow)
+				r.Get("/date", h.getScheduleDate)
+				r.Get("/week", h.getScheduleWeek)
+			})
+
+			r.Get("/groups", h.getGroups)
+			r.Get("/time/current", h.getTimeCurrent)
 		})
 	})
 

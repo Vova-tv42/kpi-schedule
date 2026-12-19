@@ -170,3 +170,29 @@ func TestConfigPublicServerURL(t *testing.T) {
 	}
 }
 
+func TestConfigTrustedIPHeader(t *testing.T) {
+	t.Setenv("DATABASE_PATH", ":memory:")
+	t.Setenv("INTERNAL_API_TOKEN", "test-token")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+
+	// 1. Unset: empty string (falls back to RemoteAddr)
+	t.Setenv("TRUSTED_IP_HEADER", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.TrustedIPHeader != "" {
+		t.Errorf("expected empty TrustedIPHeader, got %q", cfg.TrustedIPHeader)
+	}
+
+	// 2. Explicit header with surrounding whitespace is trimmed
+	t.Setenv("TRUSTED_IP_HEADER", "  Fly-Client-IP  ")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.TrustedIPHeader != "Fly-Client-IP" {
+		t.Errorf("expected Fly-Client-IP, got %q", cfg.TrustedIPHeader)
+	}
+}
+

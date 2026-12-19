@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -474,6 +475,11 @@ func (b *Bot) cmdInstall(bot *gotgbot.Bot, ctx *ext.Context) error {
 func (b *Bot) cmdLink(bot *gotgbot.Bot, ctx *ext.Context) error {
 	if isGroupChat(ctx.EffectiveChat) {
 		_, err := bot.SendMessage(ctx.EffectiveChat.Id, "⚠️ Ця команда доступна лише в особистих повідомленнях з ботом.", nil)
+		return err
+	}
+
+	if !b.allowLinkCode(ctx.EffectiveUser.Id) {
+		_, err := bot.SendMessage(ctx.EffectiveChat.Id, botLinkRateLimitText, nil)
 		return err
 	}
 
@@ -952,6 +958,18 @@ func (b *Bot) cmdPing(bot *gotgbot.Bot, ctx *ext.Context) error {
 	if len(users) == 0 {
 		_, sendErr := bot.SendMessage(ctx.EffectiveChat.Id, "ℹ️ Список користувачів для /ping порожній. Адміністратор може налаштувати його в особистих повідомленнях (/group) або командою <code>/ping set @user1 @user2</code>.", &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return sendErr
+	}
+
+	if b.pingLimiter != nil {
+		if ok, retryAfter := b.pingLimiter.Allow(strconv.FormatInt(ctx.EffectiveChat.Id, 10)); !ok {
+			secs := max(1, int(math.Ceil(retryAfter.Seconds())))
+			_, sendErr := bot.SendMessage(
+				ctx.EffectiveChat.Id,
+				fmt.Sprintf("⏳ Команду /ping у цьому чаті можна використовувати раз на хвилину. Спробуйте ще раз через %d сек.", secs),
+				nil,
+			)
+			return sendErr
+		}
 	}
 
 	var tags []string

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,21 +20,33 @@ import (
 	"github.com/PaulSonOfLars/gotgbot/v2/ext/handlers/filters/message"
 
 	"kpi-schedule-bot/server/internal/api"
+	"kpi-schedule-bot/server/internal/ratelimit"
 	"kpi-schedule-bot/server/internal/storage"
 	"kpi-schedule-bot/server/internal/telemetry"
+)
+
+const (
+	botThrottleText      = "⏳ Занадто багато запитів. Зачекайте кілька секунд і спробуйте ще раз."
+	botThrottleToastText = "⏳ Занадто багато запитів. Зачекайте кілька секунд."
+	botLinkRateLimitText = "⏳ Занадто багато запитів на код прив'язки. Зачекайте кілька хвилин і спробуйте ще раз."
+	botLinkToastText     = "⏳ Занадто багато запитів на код прив'язки. Зачекайте кілька хвилин."
 )
 
 // Bot wraps the Telegram bot's lifecycle: construction, update dispatch, and
 // start/stop. See docs/bot/telegram-bot-design.md for the intended UX.
 type Bot struct {
-	gbot                *gotgbot.Bot
-	updater             *ext.Updater
-	dispatcher          *ext.Dispatcher
-	svc                 *api.Service
-	db                  *storage.DB
-	extensionInstallURL string
-	publicServerURL     string
-	telemetry           *telemetry.Client
+	gbot                  *gotgbot.Bot
+	updater               *ext.Updater
+	dispatcher            *ext.Dispatcher
+	svc                   *api.Service
+	db                    *storage.DB
+	extensionInstallURL   string
+	publicServerURL       string
+	telemetry             *telemetry.Client
+	userLimiter           *ratelimit.TokenBucket
+	throttleNoticeLimiter *ratelimit.WindowLimiter
+	pingLimiter           *ratelimit.WindowLimiter
+	linkLimiter           *ratelimit.WindowLimiter
 }
 
 // SetTelemetry registers a telemetry client for anonymous action logging.
@@ -41,8 +54,37 @@ func (b *Bot) SetTelemetry(t *telemetry.Client) {
 	b.telemetry = t
 }
 
+func (b *Bot) allowLinkCode(telegramID int64) bool {
+	if b.linkLimiter == nil {
+		return true
+	}
+	ok, _ := b.linkLimiter.Allow(strconv.FormatInt(telegramID, 10))
+	return ok
+}
+
 func (b *Bot) wrap(actionType, actionName string, fn handlers.Response) handlers.Response {
 	return func(bot *gotgbot.Bot, ctx *ext.Context) error {
+		hasActor := ctx != nil && ctx.EffectiveUser != nil && !ctx.EffectiveUser.IsBot && shouldCountActor(actionType, ctx)
+		if hasActor && b.userLimiter != nil {
+			userKey := strconv.FormatInt(ctx.EffectiveUser.Id, 10)
+			if !b.userLimiter.Allow(userKey) {
+				slog.Warn("telegram user rate limited", "user_id", ctx.EffectiveUser.Id, "action", actionName)
+				if b.throttleNoticeLimiter != nil {
+					if notify, _ := b.throttleNoticeLimiter.Allow(userKey); notify {
+						if ctx.Update != nil && ctx.CallbackQuery != nil {
+							_, _ = bot.AnswerCallbackQuery(ctx.CallbackQuery.Id, &gotgbot.AnswerCallbackQueryOpts{
+								Text:      botThrottleToastText,
+								ShowAlert: false,
+							})
+						} else if ctx.EffectiveChat != nil {
+							_, _ = bot.SendMessage(ctx.EffectiveChat.Id, botThrottleText, nil)
+						}
+					}
+				}
+				return nil
+			}
+		}
+
 		start := time.Now()
 		err := fn(bot, ctx)
 		duration := time.Since(start).Milliseconds()
@@ -52,7 +94,7 @@ func (b *Bot) wrap(actionType, actionName string, fn handlers.Response) handlers
 		}
 		if b.telemetry != nil {
 			var actorHash string
-			if ctx != nil && ctx.EffectiveUser != nil && !ctx.EffectiveUser.IsBot && shouldCountActor(actionType, ctx) {
+			if hasActor {
 				actorHash = b.telemetry.HashActor(ctx.EffectiveUser.Id)
 			}
 			b.telemetry.ReportActionWithActor(actionType, actionName, status, duration, nil, actorHash)
@@ -126,10 +168,18 @@ func New(token string, svc *api.Service, db *storage.DB, botOpts ...*gotgbot.Bot
 		return nil, fmt.Errorf("creating telegram bot: %w", err)
 	}
 
-	b := &Bot{gbot: gbot, svc: svc, db: db}
+	b := &Bot{
+		gbot:                  gbot,
+		svc:                   svc,
+		db:                    db,
+		userLimiter:           ratelimit.NewTokenBucket(2.0, 15),
+		throttleNoticeLimiter: ratelimit.NewWindowLimiter(1, 15*time.Second),
+		pingLimiter:           ratelimit.NewWindowLimiter(1, 60*time.Second),
+		linkLimiter:           ratelimit.NewWindowLimiter(6, 5*time.Minute),
+	}
 
 	dispatcher := ext.NewDispatcher(&ext.DispatcherOpts{
-		MaxRoutines: -1,
+		MaxRoutines: 64,
 		Error: func(_ *gotgbot.Bot, _ *ext.Context, err error) ext.DispatcherAction {
 			slog.Error("telegram handler error", "error", err)
 			return ext.DispatcherActionNoop

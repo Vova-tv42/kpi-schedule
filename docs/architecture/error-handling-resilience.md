@@ -84,39 +84,42 @@ Standard Error Codes:
 - `ERR_INVALID_REQUEST`: Malformed request (bad date format, missing required field, etc).
 - `ERR_INTERNAL`: Unexpected server-side failure.
 - `ERR_UNAUTHORIZED`: Missing or invalid `X-Internal-Token`.
-- `ERR_RATE_LIMITED`: Too many requests from this client IP — see §5.
+- `ERR_RATE_LIMITED`: Too many requests (per-IP, per-user, or pairing brute-force limit exceeded) — see §5.
 
 ---
 
 ## 5. Rate Limiting
 
-Every `/api/v1/*` route (all of them, before the `X-Internal-Token` check runs) is limited
-to **20 requests/minute per client IP** (`apps/server/internal/api/middleware.go`,
-`ipRateLimitMiddleware`, via `github.com/go-chi/httprate`). Exceeding it returns `HTTP 429`
-with `ERR_RATE_LIMITED` in the standard error envelope (§4). `/healthz` is unaffected — it's
-mounted outside the `/api/v1` group.
+Rate limiting is tiered by threat model and identity across both the HTTP API and the in-process Telegram bot. All limiters stay in-memory (single Fly.io Machine with a 15m scale-to-zero idle timeout — short windows expire naturally while sleeping), except the `/issues` hourly cap which queries SQLite directly so it survives sleep/restarts.
 
-The client IP is resolved via chi's `middleware.ClientIPFromRemoteAddr` (the raw TCP peer),
-**not** the deprecated `middleware.RealIP`, which blindly trusts `X-Forwarded-For` /
-`X-Real-IP` from anyone and would let a client spoof its way past the limiter. This server
-isn't known to sit behind any particular reverse proxy yet (hosting is deliberately
-undecided — see [`docs/project-repository.md`](../project-repository.md) §4.2); once a
-specific host is chosen, switch to `middleware.ClientIPFromXFF(trustedProxyCIDR)` (or
-`ClientIPFromHeader` for a known CDN like Cloudflare) so the real client IP behind that proxy
-is resolved correctly instead.
+### 5.1 Real Client IP Resolution (`TRUSTED_IP_HEADER`)
 
-**This limiter does not, and cannot, apply to Telegram webhook traffic.** When the Telegram
-bot runs in webhook mode, every one of its end users' messages arrives at
-`POST /api/v1/telegram/webhook` from Telegram's own small set of shared edge IPs
-(`149.154.160.0/20` and `91.108.4.0/22` per Telegram's Bot API docs) — an IP-keyed limit on
-that route would throttle the bot's entire real user base, not abusers, once more than ~20
-messages/minute arrive in aggregate.
+- On **Fly.io**, `fly.toml` sets `TRUSTED_IP_HEADER = "Fly-Client-IP"`. The router mounts chi's `middleware.ClientIPFromHeader("Fly-Client-IP")` because Fly Proxy unconditionally overwrites that header on every inbound request.
+- In **local development** (when `TRUSTED_IP_HEADER` is unset/empty), the router uses `middleware.ClientIPFromRemoteAddr` (the raw TCP peer) so untrusted clients cannot spoof `X-Forwarded-For` / `Fly-Client-IP`.
+- If `TRUSTED_IP_HEADER` is configured but absent on a direct request, `resolvedClientIP` falls back to `r.RemoteAddr` (canonicalized via `httprate.CanonicalizeIP`) rather than collapsing headerless requests onto `""`.
 
-For this reason, `POST /api/v1/telegram/webhook` is mounted **outside** `ipRateLimitMiddleware`:
-- **Authenticity**: requests are authenticated by verifying the `X-Telegram-Bot-Api-Secret-Token`
-  header against `TELEGRAM_WEBHOOK_SECRET` (handled via gotgbot's `ext.AddWebhookOpts.SecretToken`),
-  rejecting invalid requests with HTTP 401.
-- **Per-user limiting**: future user-level throttling should key off the Telegram `user.id`
-  inside the parsed update payload rather than source IP.
-See [`docs/bot/telegram-bot-design.md`](../bot/telegram-bot-design.md).
+### 5.2 HTTP API Limits
+
+All `HTTP 429` responses include a `Retry-After` header (seconds) and the standard `APIError` JSON envelope (`error_code: "ERR_RATE_LIMITED"`).
+
+| Surface | Limit | Key | Notes |
+| :--- | :--- | :--- | :--- |
+| Public sync & pairing routes (`POST /api/v1/auth/pair/verify`, `/schedule/sync`, `/schedule/raw-sync`) | **30 req / min** | Real client IP | NAT/dorm-friendly DoS backstop (`httprate`). Oversized bodies > **2 MiB** return `HTTP 413`. |
+| Pairing code brute-force guard (shared across `/auth/pair/verify`, `/schedule/sync`, `/schedule/raw-sync` when `pair_code` is present) | **5 failed attempts / 5 min** | Real client IP | Only **invalid/expired** codes are recorded; valid pairings do not penalize students sharing dorm/campus Wi-Fi. |
+| Schedule sync (`POST /api/v1/schedule/sync`, `/schedule/raw-sync`) | **10 syncs / 5 min** | `telegram_id` | Protects single-writer SQLite and Campus API without throttling peers on shared NAT. Calls authenticated via `X-Internal-Token` are exempt. |
+| Internal routes (`X-Internal-Token`), `/api/v1/admin/*`, `/api/v1/cron/lesson-alerts`, `/healthz` | **Exempt** | — | Protected by high-entropy shared secrets or probes; avoids self-inflicted outages from proxied callers. |
+| `POST /api/v1/telegram/webhook` | **Exempt** from HTTP IP limiter | — | Telegram sends all updates from shared edge IPs (`149.154.160.0/20`, `91.108.4.0/22`). Authenticated via `X-Telegram-Bot-Api-Secret-Token`; user throttling runs inside the bot (§5.3). |
+
+### 5.3 Telegram Bot Per-User & Per-Chat Limits
+
+The Telegram bot runs in-process (`apps/server/internal/bot/`) with `MaxRoutines: 64` (bounded concurrency instead of unbounded `-1`) and uses `apps/server/internal/ratelimit` for identity-based throttling:
+
+| Guard | Limit | Key | Behavior when exceeded |
+| :--- | :--- | :--- | :--- |
+| General anti-spam (`b.wrap`) | **2 req/s, burst 15** | `user.id` | Only applies when `shouldCountActor` is `true` — passive non-command chatter in group chats is **never** throttled. Sends at most **1 Ukrainian notice per 15s** per user (callback toast or DM/chat reply) and silently drops further spam without logging to admin telemetry. |
+| `/ping` mentions | **1 / 60s** | `chat.id` | Regular `/ping` only (`/ping set` is unaffected). Replies with a Ukrainian countdown in seconds. |
+| Pairing code generation (`/link`, inline link/console script buttons) | **6 / 5 min** | `user.id` | Prevents DB write spam while letting legitimate users switch between extension and console script instructions. |
+| `/issues` creation | **5 / hour** | `user.id` | Enforced via SQLite `CountIssuesByAuthorSince` (survives Fly scale-to-zero) both when starting a draft (`startIssueDraft`) and as a final check before insert (`handleIssueBodyInput`). |
+
+See [`docs/bot/telegram-bot-design.md`](../bot/telegram-bot-design.md) and [`docs/bot/issues.md`](../bot/issues.md).
 

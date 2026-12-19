@@ -16,7 +16,7 @@ All `/api/v1/admin/*` routes are protected by the `adminTokenMiddleware`.
   - `read-only`: Read-only access (`PUT /tables/{table}/row`, `POST /query`, and every issue write — `PATCH /issues/{id}/status`, `PATCH /issues/{id}/thread`, `POST /issues/{id}/comments`, `DELETE /issues/{id}` — return `403 Forbidden`).
 - `X-Admin-Email`: Email of the acting admin, forwarded by the dashboard proxy. Recorded as `issues.status_by` and as the `author_label` of admin comments — the telemetry pipeline anonymizes identifiers, so this header is the issue queue's only audit trail.
 
-Protected `/api/v1/admin/*` routes are excluded from the public 20 req/min IP rate limiter since requests proxy through the admin dashboard's server IP.
+Protected `/api/v1/admin/*` routes are excluded from public IP rate limiting since requests proxy through the admin dashboard's server IP.
 
 If `X-Admin-Secret` is missing or invalid, the server responds with:
 ```json
