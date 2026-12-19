@@ -117,6 +117,7 @@ func main() {
 		CronHandler:            cronHandler,
 		AdminSecret:            cfg.AdminAPISecret,
 		Telemetry:              telemetryClient,
+		TrustedIPHeader:        cfg.TrustedIPHeader,
 	})
 
 	srv := &http.Server{

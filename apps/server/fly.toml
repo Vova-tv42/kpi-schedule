@@ -17,6 +17,7 @@ primary_region = "fra"
   DATABASE_PATH = "/data/kpi.db"
   IDLE_TIMEOUT = "15m"
   HTTP_ADDR = ":8080"
+  TRUSTED_IP_HEADER = "Fly-Client-IP"
 
 [http_service]
   internal_port = 8080

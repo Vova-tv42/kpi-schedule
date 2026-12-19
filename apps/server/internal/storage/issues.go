@@ -134,6 +134,21 @@ func (db *DB) CountIssuesByAuthor(ctx context.Context, telegramID int64) (int, e
 	return n, nil
 }
 
+// CountIssuesByAuthorSince returns how many issues a user has filed at or after since.
+func (db *DB) CountIssuesByAuthorSince(ctx context.Context, telegramID int64, since time.Time) (int, error) {
+	var n int
+	err := db.SQL.QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM issues WHERE author_telegram_id = ? AND created_at >= ?`,
+		telegramID,
+		since.UTC(),
+	).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("counting recent issues by author: %w", err)
+	}
+	return n, nil
+}
+
 // IssueFilter narrows the admin dashboard's issue queue. Zero values mean "no
 // filter"; Limit defaults to 50 and is capped at 200.
 type IssueFilter struct {

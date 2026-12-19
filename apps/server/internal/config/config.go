@@ -25,6 +25,7 @@ type Config struct {
 	AdminIngestURL        string
 	AdminIngestKey        string
 	PublicServerURL       string
+	TrustedIPHeader       string
 }
 
 func Load() (Config, error) {
@@ -45,6 +46,7 @@ func Load() (Config, error) {
 		AdminIngestURL:        os.Getenv("ADMIN_INGEST_URL"),
 		AdminIngestKey:        os.Getenv("ADMIN_INGEST_KEY"),
 		PublicServerURL:       os.Getenv("PUBLIC_SERVER_URL"),
+		TrustedIPHeader:       strings.TrimSpace(os.Getenv("TRUSTED_IP_HEADER")),
 	}
 	if cfg.PublicServerURL == "" {
 		if cfg.TelegramWebhookURL != "" {

@@ -76,6 +76,8 @@ The created screen must carry the issue headline. The bot sends `ParseMode: "HTM
 
 Title ≤ 120 characters, description ≤ 3000 — both counted in **runes**, so Cyrillic input is not penalised. A rejected answer re-renders the same prompt with an `❌` error line above it rather than posting a new message, mirroring `formatURLPrompt`.
 
+Each user may create at most **5 issues per hour** (`maxIssuesPerHour`), counted in SQLite via `CountIssuesByAuthorSince` so the cap survives Fly.io scale-to-zero. It is checked both when starting a new draft (`startIssueDraft`) and as a final guard right before insert (`handleIssueBodyInput`).
+
 ### Deleting an issue
 
 The issue screen carries a `🗑 Видалити` button. It never deletes on the first tap: it opens a confirmation screen (`🗑 Так, видалити` / `◀️ Залишити`) that spells out that the issue and its whole discussion go permanently, for the reporter and the team alike. Confirming returns the user to their list.

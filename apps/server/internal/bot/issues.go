@@ -17,6 +17,11 @@ import (
 	"kpi-schedule-bot/server/internal/storage"
 )
 
+const (
+	maxIssuesPerHour   = 5
+	issueRateLimitText = "⏳ Ви вже створили 5 звернень за останню годину. Спробуйте трохи пізніше."
+)
+
 // cmdIssues opens the /issues root screen. Unlike the schedule commands it does
 // not require a linked account — anyone who can talk to the bot can file an
 // issue. It is private-chat only.
@@ -131,6 +136,16 @@ func (b *Bot) startIssueDraft(bot *gotgbot.Bot, cq *gotgbot.CallbackQuery, rawTy
 	}
 
 	reqCtx := context.Background()
+	if count, err := b.db.CountIssuesByAuthorSince(reqCtx, cq.From.Id, time.Now().UTC().Add(-time.Hour)); err != nil {
+		slog.Error("checking issue rate limit", "error", err, "telegram_id", cq.From.Id)
+	} else if count >= maxIssuesPerHour {
+		_, err := bot.AnswerCallbackQuery(cq.Id, &gotgbot.AnswerCallbackQueryOpts{
+			Text:      issueRateLimitText,
+			ShowAlert: true,
+		})
+		return err
+	}
+
 	// Free text now belongs to this wizard, so any other prompt waiting for a
 	// typed answer is stale.
 	_ = b.db.ClearURLPrompt(reqCtx, cq.From.Id)
@@ -403,6 +418,13 @@ func (b *Bot) handleIssueBodyInput(bot *gotgbot.Bot, ctx *ext.Context, draft *mo
 	if msg := validateIssueText(input, issueBodyMaxLen, issueFieldBody); msg != "" {
 		return b.editIssuePrompt(bot, draft, formatIssueBodyPrompt(draft.IssueType, draft.Title, msg),
 			issueWizardKeyboard(issuesCallbackPrefix+"back:title"))
+	}
+
+	if count, err := b.db.CountIssuesByAuthorSince(reqCtx, draft.TelegramID, time.Now().UTC().Add(-time.Hour)); err != nil {
+		slog.Error("checking issue rate limit on submit", "error", err, "telegram_id", draft.TelegramID)
+	} else if count >= maxIssuesPerHour {
+		_ = b.db.ClearIssueDraft(reqCtx, draft.TelegramID)
+		return b.editIssuePrompt(bot, draft, formatIssuesMenu(issueRateLimitText), issuesMenuKeyboard())
 	}
 
 	from := ctx.EffectiveUser

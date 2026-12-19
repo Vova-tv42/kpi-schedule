@@ -533,6 +533,13 @@ func (b *Bot) editToExtensionScreen(bot *gotgbot.Bot, cq *gotgbot.CallbackQuery)
 }
 
 func (b *Bot) editToConsoleScriptScreen(bot *gotgbot.Bot, cq *gotgbot.CallbackQuery) error {
+	if !b.allowLinkCode(cq.From.Id) {
+		_, err := bot.AnswerCallbackQuery(cq.Id, &gotgbot.AnswerCallbackQueryOpts{
+			Text:      botLinkToastText,
+			ShowAlert: true,
+		})
+		return err
+	}
 	code, expiresIn, err := b.svc.GeneratePairCode(context.Background(), cq.From.Id)
 	if err != nil {
 		slog.Error("generating pair code for console script", "error", err, "telegram_id", cq.From.Id)
@@ -543,6 +550,13 @@ func (b *Bot) editToConsoleScriptScreen(bot *gotgbot.Bot, cq *gotgbot.CallbackQu
 }
 
 func (b *Bot) editToLinkScreen(bot *gotgbot.Bot, cq *gotgbot.CallbackQuery) error {
+	if !b.allowLinkCode(cq.From.Id) {
+		_, err := bot.AnswerCallbackQuery(cq.Id, &gotgbot.AnswerCallbackQueryOpts{
+			Text:      botLinkToastText,
+			ShowAlert: true,
+		})
+		return err
+	}
 	code, expiresIn, err := b.svc.GeneratePairCode(context.Background(), cq.From.Id)
 	if err != nil {
 		slog.Error("generating pair code", "error", err, "telegram_id", cq.From.Id)

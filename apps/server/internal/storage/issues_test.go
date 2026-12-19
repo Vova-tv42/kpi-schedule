@@ -605,3 +605,27 @@ func TestSetIssueThreadStateTransitions(t *testing.T) {
 		}
 	}
 }
+
+func TestCountIssuesByAuthorSince(t *testing.T) {
+	db, _, telegramID := setupTestDB(t)
+	ctx := context.Background()
+
+	oldIssue := createTestIssue(t, db, telegramID, "Old issue", model.IssueTypeBug)
+	recent1 := createTestIssue(t, db, telegramID, "Recent issue 1", model.IssueTypeFeature)
+	_ = createTestIssue(t, db, telegramID+999, "Other author issue", model.IssueTypeOther)
+
+	// Backdate oldIssue to 2 hours ago.
+	twoHoursAgo := time.Now().UTC().Add(-2 * time.Hour)
+	if _, err := db.SQL.ExecContext(ctx, `UPDATE issues SET created_at = ? WHERE id = ?`, twoHoursAgo, oldIssue.ID.String()); err != nil {
+		t.Fatalf("backdating issue: %v", err)
+	}
+
+	since := time.Now().UTC().Add(-1 * time.Hour)
+	got, err := db.CountIssuesByAuthorSince(ctx, telegramID, since)
+	if err != nil {
+		t.Fatalf("CountIssuesByAuthorSince: %v", err)
+	}
+	if got != 1 {
+		t.Errorf("expected 1 recent issue for author %d (id %s), got %d", telegramID, recent1.ID, got)
+	}
+}

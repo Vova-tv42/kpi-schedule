@@ -2,7 +2,10 @@ package api
 
 import (
 	"crypto/subtle"
+	"math"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -58,13 +61,15 @@ func adminWritePermissionMiddleware() func(http.Handler) http.Handler {
 	}
 }
 
-// requestsPerMinutePerIP caps how many /api/v1 requests a single client IP
-// may make. This is separate from (and cannot substitute for) the per-user
-// limiter the future Telegram webhook route will need — every one of a
-// webhook bot's end users arrives from Telegram's own shared edge IPs, so an
-// IP-keyed limit there would throttle real users instead of abusers. See
-// docs/architecture/error-handling-resilience.md §5.
-const requestsPerMinutePerIP = 20
+// publicRequestsPerMinutePerIP is a generous per-IP DoS backstop for public
+// extension and browser console sync routes. It is kept NAT-friendly because
+// students may share dormitory/campus Wi-Fi; stricter per-failure pairing caps
+// and per-user sync caps are enforced inside the handlers.
+const publicRequestsPerMinutePerIP = 30
+
+// maxSyncBodyBytes caps incoming JSON payload size on public pairing and sync
+// endpoints to protect the 256 MB Fly microVM from oversized bodies.
+const maxSyncBodyBytes int64 = 2 << 20 // 2 MiB
 
 // corsMiddleware handles preflight OPTIONS requests and sets CORS headers
 // so the browser extension (chrome-extension://*) can communicate with the server.
@@ -83,19 +88,41 @@ func corsMiddleware() func(http.Handler) http.Handler {
 	}
 }
 
-// ipRateLimitMiddleware rate-limits by the client IP resolved via
-// middleware.ClientIPFromRemoteAddr (see router.go) — the raw TCP peer, not
-// a spoofable header, since this server isn't known to sit behind a trusted
-// reverse proxy yet. Responds with the standard APIError JSON envelope
-// rather than httprate's default plain-text body.
-func ipRateLimitMiddleware() func(http.Handler) http.Handler {
-	return httprate.LimitBy(requestsPerMinutePerIP, time.Minute,
+// resolvedClientIP returns the canonicalized client IP from chi's configured
+// ClientIP middleware. When TRUSTED_IP_HEADER is enabled but absent on a direct
+// request, GetClientIP returns ""; fall back to RemoteAddr rather than trusting
+// spoofable forwarding headers or collapsing all headerless requests onto "".
+func resolvedClientIP(r *http.Request) string {
+	ip := middleware.GetClientIP(r.Context())
+	if ip == "" {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err == nil && host != "" {
+			ip = host
+		} else {
+			ip = r.RemoteAddr
+		}
+	}
+	return httprate.CanonicalizeIP(ip)
+}
+
+func writeRateLimited(w http.ResponseWriter, retryAfter time.Duration, msg string) {
+	secs := int(math.Ceil(retryAfter.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	model.WriteError(w, http.StatusTooManyRequests, model.ErrRateLimited, msg)
+}
+
+// publicIPRateLimitMiddleware rate-limits public extension/script endpoints by
+// canonicalized client IP and responds with the standard APIError JSON envelope.
+func publicIPRateLimitMiddleware() func(http.Handler) http.Handler {
+	return httprate.LimitBy(publicRequestsPerMinutePerIP, time.Minute,
 		func(r *http.Request) (string, error) {
-			return httprate.CanonicalizeIP(middleware.GetClientIP(r.Context())), nil
+			return resolvedClientIP(r), nil
 		},
 		httprate.WithLimitHandler(func(w http.ResponseWriter, r *http.Request) {
-			model.WriteError(w, http.StatusTooManyRequests, model.ErrRateLimited,
-				"too many requests, slow down")
+			writeRateLimited(w, time.Minute, "too many requests, slow down")
 		}),
 	)
 }
