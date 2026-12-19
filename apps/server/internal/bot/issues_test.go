@@ -171,7 +171,7 @@ func TestIssueListKeyboardWithoutPagination(t *testing.T) {
 
 func TestFormatIssueListEmptyState(t *testing.T) {
 	text := formatIssueList(nil, 0, 0)
-	if !strings.Contains(text, "ще не створили жодного звернення") {
+	if !strings.Contains(text, "Звернень ще немає") {
 		t.Errorf("empty list should explain there is nothing yet:\n%s", text)
 	}
 }
@@ -260,7 +260,7 @@ func TestFormatIssueThreadAttributesBothSides(t *testing.T) {
 
 	out := formatIssueThread(issue, comments)
 
-	if !strings.Contains(out, "🛠 Команда") || !strings.Contains(out, "👤 Ви") {
+	if !strings.Contains(out, "🛠 Команда") || !strings.Contains(out, "👤 Ти") {
 		t.Errorf("expected both sides attributed, got:\n%s", out)
 	}
 	// The admin's identity stays inside the dashboard.

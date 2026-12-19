@@ -395,7 +395,7 @@ func formatLessonsMenu(lessons []model.UniqueLesson, notice string) string {
 	}
 
 	if len(lessons) == 0 {
-		b.WriteString("📭 У твоєму розкладі не знайдено занять для додавання посилань.\n")
+		b.WriteString("📭 У розкладі ще немає занять.\n")
 		return b.String()
 	}
 
@@ -408,7 +408,7 @@ func formatLessonsMenu(lessons []model.UniqueLesson, notice string) string {
 		fmt.Fprintf(&b, "• %s <i>%s</i>\n", html.EscapeString(l.Subject), mode)
 	}
 
-	b.WriteString("\nОбери заняття зі списку нижче, щоб додати або змінити посилання:")
+	b.WriteString("\nОбери заняття:")
 	return b.String()
 }
 
@@ -447,6 +447,7 @@ func urlsKeyboard(lessons []model.UniqueLesson) gotgbot.InlineKeyboardMarkup {
 	}
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
 		{Text: "📅 До розкладу", CallbackData: urlsCallbackPrefix + "today"},
+		{Text: "⚙️ Налаштування", CallbackData: menuCallbackData("settings")},
 	})
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
@@ -464,12 +465,12 @@ func formatURLPrompt(subjectName, tag, locationKind, currentURL, errorMsg string
 	}
 
 	if currentURL != "" {
-		fmt.Fprintf(&b, "Поточне посилання: <a href=\"%s\">%s</a>\n\n", html.EscapeString(currentURL), html.EscapeString(currentURL))
+		fmt.Fprintf(&b, "Поточне: <a href=\"%s\">%s</a>\n\n", html.EscapeString(currentURL), html.EscapeString(currentURL))
 	} else {
-		b.WriteString("Поточне посилання: <i>не встановлено</i>\n\n")
+		b.WriteString("Поточне: <i>не задано</i>\n\n")
 	}
 
-	b.WriteString("Надішли посилання на це заняття (Zoom, Google Meet тощо):")
+	b.WriteString("Надішли нове посилання (Zoom, Meet тощо):")
 	return b.String()
 }
 
@@ -544,18 +545,42 @@ func weekNavButton(target, displayed int, label string, ownerID int64) gotgbot.I
 // available — and adds a direct route into the schedule once one has actually
 // been synced and is still current.
 func startKeyboard(state linkState) gotgbot.InlineKeyboardMarkup {
-	rows := [][]gotgbot.InlineKeyboardButton{
-		{
-			{Text: "📥 Як підключити розклад", CallbackData: menuCallbackData("install")},
-			{Text: "🔗 Прив'язати акаунт", CallbackData: menuCallbackData("link")},
-		},
+	switch state {
+	case linkStateFresh:
+		return gotgbot.InlineKeyboardMarkup{
+			InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+				{
+					{Text: "📅 Сьогодні", CallbackData: menuCallbackData("today")},
+					{Text: "⚙️ Налаштування", CallbackData: menuCallbackData("settings")},
+				},
+				{
+					{Text: "📥 Підключити", CallbackData: menuCallbackData("install")},
+					{Text: "🔑 Код прив'язки", CallbackData: menuCallbackData("link")},
+				},
+			},
+		}
+	case linkStateStale:
+		return gotgbot.InlineKeyboardMarkup{
+			InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+				{
+					{Text: "📥 Підключити", CallbackData: menuCallbackData("install")},
+					{Text: "🔑 Код прив'язки", CallbackData: menuCallbackData("link")},
+				},
+				{
+					{Text: "⚙️ Налаштування", CallbackData: menuCallbackData("settings")},
+				},
+			},
+		}
+	default:
+		return gotgbot.InlineKeyboardMarkup{
+			InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
+				{
+					{Text: "📥 Підключити", CallbackData: menuCallbackData("install")},
+					{Text: "🔑 Код прив'язки", CallbackData: menuCallbackData("link")},
+				},
+			},
+		}
 	}
-	if state == linkStateFresh {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "📅 Розклад на сьогодні", CallbackData: menuCallbackData("today")},
-		})
-	}
-	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func installKeyboard() gotgbot.InlineKeyboardMarkup {
@@ -616,10 +641,8 @@ func linkKeyboard() gotgbot.InlineKeyboardMarkup {
 	}
 }
 
-const startScreenBase = "👋 <b>Вітаю! Я покажу твій персональний розклад КПІ.</b>\n\n" +
-	"Я враховую твої вибіркові дисципліни та підгрупи завдяки швидкій синхронізації через браузерне розширення або консоль браузера.\n\n" +
-	"<b>Щоб підключити розклад:</b>\n" +
-	"Натисни «Як підключити розклад» нижче та обери зручний спосіб!"
+const startScreenBase = "👋 <b>Розклад КПІ</b>\n\n" +
+	"Персональний розклад із вибірковими дисциплінами та підгрупами."
 
 // formatStartScreen appends a short status note for users who have already
 // synced. The onboarding text itself never changes — the note is additive, so
@@ -627,34 +650,27 @@ const startScreenBase = "👋 <b>Вітаю! Я покажу твій персо
 func formatStartScreen(state linkState) string {
 	switch state {
 	case linkStateFresh:
-		return startScreenBase + "\n\n✅ <b>Твій розклад уже синхронізовано!</b> Можеш одразу відкрити його кнопкою нижче."
+		return startScreenBase + "\n\n✅ Розклад синхронізовано."
 	case linkStateStale:
-		return startScreenBase + "\n\n⚠️ <b>Розклад застарів</b> — онови його через розширення або скрипт."
+		return startScreenBase + "\n\n⚠️ Розклад застарів — онови його через розширення або скрипт."
 	default:
-		return startScreenBase
+		return startScreenBase + "\n\nПідключи розклад через розширення або скрипт у браузері."
 	}
 }
 
 func formatInstallScreen() string {
-	return "⚙️ <b>Як підключити розклад My KPI?</b>\n\n" +
-		"Обери зручний спосіб синхронізації:\n\n" +
-		"1️⃣ <b>🧩 Браузерне розширення</b>\n" +
-		"Встановлюється один раз у браузер на комп'ютері (Chrome, Edge, Brave, Opera). Зручно для регулярного оновлення розкладу.\n\n" +
-		"2️⃣ <b>💻 Скрипт для консолі</b>\n" +
-		"Швидка синхронізація без встановлення додатків. Працює у будь-якому браузері — ти просто вставляєш готовий скрипт у консоль на сайті my.kpi.ua.\n\n" +
-		"Обери варіант нижче, щоб переглянути інструкцію 👇"
+	return "📥 <b>Підключити розклад</b>\n\n" +
+		"1. <b>Браузерне розширення</b> — для регулярного оновлення (Chrome, Edge, Brave, Opera)\n" +
+		"2. <b>Скрипт для консолі</b> — разова синхронізація на my.kpi.ua без встановлення"
 }
 
 func formatExtensionInstructions() string {
-	return "🧩 <b>Встановлення розширення (Chrome / Edge / Brave / Opera)</b>\n\n" +
-		"Розширення працює на десктопних браузерах (Windows, macOS, Linux):\n\n" +
-		"1️⃣ <b>Отримай розширення:</b> натисни кнопку <b>«Встановити розширення»</b> нижче та завантаж архів чи перейди на сторінку розширення.\n\n" +
-		"2️⃣ <b>Відкрий керування розширеннями:</b> перейди в браузері за адресою:\n" +
-		"<code>chrome://extensions</code>\n" +
-		"<i>(для Edge: <code>edge://extensions</code>)</i>\n\n" +
-		"3️⃣ <b>Увімкни режим розробника:</b> увімкни перемикач <b>«Режим розробника»</b> (<i>Developer mode</i>) у правому верхньому кутку.\n\n" +
-		"4️⃣ <b>Завантаж розширення:</b> натисни кнопку <b>«Завантажити розпаковане»</b> (<i>Load unpacked</i>) ліворуч угорі та обери розпаковану папку.\n\n" +
-		"Після цього повертайся сюди й тисни <b>«Отримати код прив'язки»</b>!"
+	return "🧩 <b>Встановлення розширення</b>\n\n" +
+		"1. Завантаж архів кнопкою нижче\n" +
+		"2. Відкрий <code>chrome://extensions</code> (або <code>edge://extensions</code>)\n" +
+		"3. Увімкни <b>Режим розробника</b>\n" +
+		"4. Натисни <b>Завантажити розпаковане</b> і обери папку\n\n" +
+		"Потім повернись сюди й натисни <b>Отримати код прив'язки</b>."
 }
 
 func buildConsoleScript(serverURL, pairCode string) string {
@@ -665,22 +681,19 @@ func buildConsoleScript(serverURL, pairCode string) string {
 func formatConsoleScriptScreen(script string, expiresIn int) string {
 	escapedScript := html.EscapeString(script)
 	return fmt.Sprintf(
-		"💻 <b>Синхронізація через консоль браузера</b>\n\n"+
-			"⚠️ <b>Важливо:</b> скрипт потрібно запустити саме на сайті <b><a href=\"https://my.kpi.ua\">my.kpi.ua</a></b>!\n\n"+
-			"<b>Інструкція:</b>\n"+
-			"1️⃣ Відкрий сайт <b><a href=\"https://my.kpi.ua\">my.kpi.ua</a></b> та увійди у свій кабінет.\n"+
-			"2️⃣ Натисни клавішу <b>F12</b> (або правою кнопкою миші ➡️ «Дослідити код» / Inspect) та перейди на вкладку <b>Console</b> (Консоль).\n"+
-			"3️⃣ Натисни на блок нижче, щоб скопіювати скрипт, встав його в консоль і натисни <b>Enter</b>:\n\n"+
+		"💻 <b>Скрипт для консолі</b>\n\n"+
+			"1. Увійди на <b><a href=\"https://my.kpi.ua\">my.kpi.ua</a></b>\n"+
+			"2. Натисни <b>F12</b> → <b>Console</b>\n"+
+			"3. Скопіюй і виконай:\n\n"+
 			"<pre><code class=\"language-javascript\">%s</code></pre>\n\n"+
-			"⏱ Код прив'язки у скрипті дійсний <b>%d хв</b>.\n"+
-			"Після виконання скрипта розклад автоматично з'явиться в боті!",
+			"<i>Код дійсний %d хв.</i>",
 		escapedScript, expiresIn/60,
 	)
 }
 
 func formatLinkText(code string, expiresIn int) string {
 	return fmt.Sprintf(
-		"🔑 Код прив'язки: <code>%s-%s</code>\n\nДійсний %d хвилин. Відкрий браузерне розширення KPI Schedule, увійди на my.kpi.ua і введи цей код, щоб синхронізувати розклад.",
+		"🔑 Код: <code>%s-%s</code>\n\nВведи його в розширенні KPI Schedule на my.kpi.ua.\n<i>Дійсний %d хв.</i>",
 		code[:3], code[3:], expiresIn/60,
 	)
 }
@@ -809,7 +822,7 @@ func groupWeekNavButton(target, displayed, groupID int, label string) gotgbot.In
 
 func formatGroupListMenu(groups []model.BotGroup, notice string) string {
 	var b strings.Builder
-	b.WriteString("👥 <b>Керування групами</b>\n\n")
+	b.WriteString("👥 <b>Мої групи</b>\n\n")
 
 	if notice != "" {
 		b.WriteString(notice)
@@ -817,12 +830,11 @@ func formatGroupListMenu(groups []model.BotGroup, notice string) string {
 	}
 
 	if len(groups) == 0 {
-		b.WriteString("У тебе ще немає налаштованих груп для використання у чатах.\n" +
-			"Натисни кнопку <b>«➕ Нова група»</b> нижче, щоб додати академічну групу.")
+		b.WriteString("Груп ще немає. Натисни <b>«➕ Нова група»</b>, щоб додати.")
 		return b.String()
 	}
 
-	b.WriteString("Обери групу для перегляду та налаштування, або додай нову:")
+	b.WriteString("Обери групу:")
 	return b.String()
 }
 
@@ -848,43 +860,38 @@ func groupListKeyboard(groups []model.BotGroup) gotgbot.InlineKeyboardMarkup {
 
 func formatGroupConfig(g model.BotGroup, notice string, isCreator bool, holidays ...model.HolidayPeriod) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "⚙️ <b>Налаштування групи: %s</b>\n\n", html.EscapeString(g.AcademicGroupName))
+	fmt.Fprintf(&b, "⚙️ <b>%s</b>", html.EscapeString(g.AcademicGroupName))
+	if g.Faculty != "" {
+		fmt.Fprintf(&b, " · %s", html.EscapeString(g.Faculty))
+	}
+	b.WriteString("\n\n")
 
 	if notice != "" {
 		b.WriteString(notice)
 		b.WriteString("\n\n")
 	}
 
-	status := "👤 Адміністратор"
-	if isCreator {
-		status = "👑 Творець"
-	}
-	fmt.Fprintf(&b, "• <b>Твій статус:</b> %s\n", status)
-
-	faculty := g.Faculty
-	if faculty == "" {
-		faculty = "не вказано"
-	}
-	fmt.Fprintf(&b, "• <b>Академічна група:</b> %s (%s)\n", html.EscapeString(g.AcademicGroupName), html.EscapeString(faculty))
-	fmt.Fprintf(&b, "• <b>ID в Campus:</b> <code>%d</code>\n", g.AcademicGroupID)
-
 	if g.TelegramChatID != nil {
 		chatName := g.TelegramChatTitle
 		if chatName == "" {
 			chatName = fmt.Sprintf("ID: %d", *g.TelegramChatID)
 		}
-		fmt.Fprintf(&b, "• <b>Прив'язаний чат:</b> 💬 %s\n", html.EscapeString(chatName))
+		fmt.Fprintf(&b, "Чат: 💬 %s\n", html.EscapeString(chatName))
 	} else {
-		b.WriteString("• <b>Прив'язаний чат:</b> <i>Не прив'язано</i>\n")
+		b.WriteString("Чат: <i>не прив'язано</i>\n")
 	}
 
+	notifyState := "вимкнено"
 	if g.NotificationsEnabled {
-		b.WriteString("• <b>Сповіщення про пари:</b> 🔔 Увімкнено\n")
-	} else {
-		b.WriteString("• <b>Сповіщення про пари:</b> 🔕 Вимкнено\n")
+		notifyState = "увімкнено"
 	}
+	fmt.Fprintf(&b, "Сповіщення: %s · Канікули: %s\n", notifyState, formatHolidaySummaryInline(holidays, nowKyiv().Format("2006-01-02")))
 
-	fmt.Fprintf(&b, "• <b>Канікули / пауза:</b> %s\n", formatHolidaySummaryInline(holidays, nowKyiv().Format("2006-01-02")))
+	role := "👤 Адміністратор"
+	if isCreator {
+		role = "👑 Творець"
+	}
+	fmt.Fprintf(&b, "Роль: %s", role)
 
 	return b.String()
 }
@@ -894,61 +901,61 @@ func groupConfigKeyboard(g model.BotGroup, isCreator bool) gotgbot.InlineKeyboar
 	idStr := g.ID.String()
 
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "🔗 Посилання на заняття", CallbackData: groupCallbackPrefix + "urls:" + idStr},
+		{Text: "🔗 Посилання", CallbackData: groupCallbackPrefix + "urls:" + idStr},
+		{Text: "📣 /ping", CallbackData: groupCallbackPrefix + "ping:" + idStr},
 	})
-	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "📣 Налаштування /ping", CallbackData: groupCallbackPrefix + "ping:" + idStr},
-	})
-	toggleNotifyText := "🔔 Сповіщення: Увімкнено"
+
+	toggleNotifyText := "🔔 Сповіщення · Увімкнено"
 	if !g.NotificationsEnabled {
-		toggleNotifyText = "🔕 Сповіщення: Вимкнено"
+		toggleNotifyText = "🔕 Сповіщення · Вимкнено"
 	}
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
 		{Text: toggleNotifyText, CallbackData: groupCallbackPrefix + "toggle_notify:" + idStr},
 	})
-	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "🏖 Канікули / пауза", CallbackData: groupCallbackPrefix + "holidays:" + idStr},
-	})
+
+	row3 := []gotgbot.InlineKeyboardButton{
+		{Text: "🏖 Канікули", CallbackData: groupCallbackPrefix + "holidays:" + idStr},
+	}
 	if isCreator {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "👥 Адміністратори", CallbackData: groupCallbackPrefix + "admins:" + idStr},
+		row3 = append(row3, gotgbot.InlineKeyboardButton{
+			Text: "👥 Адміни", CallbackData: groupCallbackPrefix + "admins:" + idStr,
 		})
 	}
-	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "✏️ Змінити академічну групу", CallbackData: groupCallbackPrefix + "edit_acad:" + idStr},
-	})
+	rows = append(rows, row3)
+
+	var chatBtn gotgbot.InlineKeyboardButton
 	if g.TelegramChatID != nil {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "❌ Відв'язати від чату", CallbackData: groupCallbackPrefix + "unbind:" + idStr},
-		})
+		chatBtn = gotgbot.InlineKeyboardButton{Text: "❌ Відв'язати", CallbackData: groupCallbackPrefix + "unbind:" + idStr}
 	} else {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "🔗 Як прив'язати чат", CallbackData: groupCallbackPrefix + "bind_help:" + idStr},
-		})
-	}
-	if isCreator {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "🗑 Видалити групу", CallbackData: groupCallbackPrefix + "del_ask:" + idStr},
-		})
-	} else {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "🚪 Вийти з керування", CallbackData: groupCallbackPrefix + "del_ask:" + idStr},
-		})
+		chatBtn = gotgbot.InlineKeyboardButton{Text: "🔗 Прив'язати чат", CallbackData: groupCallbackPrefix + "bind_help:" + idStr}
 	}
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "◀️ Назад до списку", CallbackData: groupCallbackPrefix + "list"},
+		{Text: "✏️ Група", CallbackData: groupCallbackPrefix + "edit_acad:" + idStr},
+		chatBtn,
+	})
+
+	var exitBtn gotgbot.InlineKeyboardButton
+	if isCreator {
+		exitBtn = gotgbot.InlineKeyboardButton{Text: "🗑 Видалити", CallbackData: groupCallbackPrefix + "del_ask:" + idStr}
+	} else {
+		exitBtn = gotgbot.InlineKeyboardButton{Text: "🚪 Вийти", CallbackData: groupCallbackPrefix + "del_ask:" + idStr}
+	}
+	rows = append(rows, []gotgbot.InlineKeyboardButton{
+		{Text: "◀️ Мої групи", CallbackData: groupCallbackPrefix + "list"},
+		exitBtn,
 	})
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func formatGroupDeleteConfirm(g model.BotGroup, isCreator, hasOtherAdmins bool) string {
+	name := html.EscapeString(g.AcademicGroupName)
 	if !isCreator {
-		return fmt.Sprintf("⚠️ <b>Вихід з керування групою</b>\n\nТи впевнений, що хочеш видалити групу <b>%s</b> зі свого списку?\nТи більше не матимеш доступу до її налаштувань.", html.EscapeString(g.AcademicGroupName))
+		return fmt.Sprintf("⚠️ <b>Вийти з групи %s?</b>\n\nТи втратиш доступ до її налаштувань.", name)
 	}
 	if hasOtherAdmins {
-		return fmt.Sprintf("⚠️ <b>Видалення групи зі свого списку</b>\n\nТи є творцем групи <b>%s</b>. Оскільки в групі є інші адміністратори, статус творця та всі права буде передано одному з них.\n\nПідтвердити передачу прав та вихід?", html.EscapeString(g.AcademicGroupName))
+		return fmt.Sprintf("⚠️ <b>Покинути групу %s?</b>\n\nПрава творця перейдуть іншому адміністратору.", name)
 	}
-	return fmt.Sprintf("⚠️ <b>Повне видалення групи</b>\n\nТи впевнений, що хочеш видалити групу <b>%s</b>?\nОскільки інших адміністраторів немає, конфігурація буде повністю видалена з бази даних, а розклад групи стане недоступним у чаті.", html.EscapeString(g.AcademicGroupName))
+	return fmt.Sprintf("⚠️ <b>Видалити групу %s?</b>\n\nКонфігурація видалиться повністю, а розклад стане недоступним у чаті.", name)
 }
 
 func groupDeleteConfirmKeyboard(groupID string) gotgbot.InlineKeyboardMarkup {
@@ -964,18 +971,17 @@ func groupDeleteConfirmKeyboard(groupID string) gotgbot.InlineKeyboardMarkup {
 
 func formatGroupAdmins(g model.BotGroup, admins []model.GroupAdmin, notice string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "👥 <b>Адміністратори групи %s</b>\n\n", html.EscapeString(g.AcademicGroupName))
+	fmt.Fprintf(&b, "👥 <b>Адміни · %s</b>\n\n", html.EscapeString(g.AcademicGroupName))
 	if notice != "" {
 		b.WriteString(notice)
 		b.WriteString("\n\n")
 	}
-	b.WriteString("👑 <b>Творець:</b> Ти\n\n")
+	b.WriteString("👑 Творець: ти\n")
 	if len(admins) == 0 {
-		b.WriteString("Ти ще не додав інших адміністраторів до цієї групи.\n" +
-			"Натисни «➕ Додати адміністратора» нижче, щоб обрати адміністратора з прив'язаного чату.")
+		b.WriteString("\nІнших адмінів ще немає.")
 		return b.String()
 	}
-	b.WriteString("<b>Додані адміністратори:</b>\n")
+	b.WriteString("\n")
 	for _, a := range admins {
 		name := a.FirstName
 		if name == "" {
@@ -984,13 +990,13 @@ func formatGroupAdmins(g model.BotGroup, admins []model.GroupAdmin, notice strin
 		if a.Username != "" {
 			name += " (@" + a.Username + ")"
 		}
-		statusLabel := "⏳ Очікує додавання"
+		statusLabel := "очікує"
 		if a.Status == model.GroupAdminAccepted {
-			statusLabel = "✅ Додано"
+			statusLabel = "активний"
 		}
 		fmt.Fprintf(&b, "• %s — <i>%s</i>\n", html.EscapeString(name), statusLabel)
 	}
-	b.WriteString("\nЩоб вилучити адміністратора, натисни на кнопку з його іменем:")
+	b.WriteString("\nНатисни на ім'я нижче, щоб прибрати.")
 	return b.String()
 }
 
@@ -1025,11 +1031,11 @@ func groupAdminsKeyboard(groupID string, admins []model.GroupAdmin, hasBoundChat
 
 func formatGroupAddAdminPrompt(groupName string, hasCandidates bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "➕ <b>Додавання адміністратора до %s</b>\n\n", html.EscapeString(groupName))
+	fmt.Fprintf(&b, "➕ <b>Додати адміна · %s</b>\n\n", html.EscapeString(groupName))
 	if !hasCandidates {
-		b.WriteString("У прив'язаному чаті не знайдено інших адміністраторів, яких можна додати.")
+		b.WriteString("У чаті немає інших адміністраторів.")
 	} else {
-		b.WriteString("Обери адміністратора зі списку учасників чату, щоб надати йому доступ:")
+		b.WriteString("Обери з адміністраторів чату:")
 	}
 	return b.String()
 }
@@ -1055,25 +1061,25 @@ func groupAddAdminKeyboard(groupID string, candidates []gotgbot.User) gotgbot.In
 
 func formatGroupCreationPrompt(errorMsg string) string {
 	var b strings.Builder
-	b.WriteString("➕ <b>Створення нової групи</b>\n\n")
+	b.WriteString("➕ <b>Нова група</b>\n\n")
 
 	if errorMsg != "" {
 		fmt.Fprintf(&b, "❌ <b>%s</b>\n\n", html.EscapeString(errorMsg))
 	}
 
-	b.WriteString("Надішли назву академічної групи КПІ (наприклад, <code>ІП-21</code>):")
+	b.WriteString("Надішли назву групи КПІ (наприклад, <code>ІП-21</code>):")
 	return b.String()
 }
 
 func formatGroupEditAcadPrompt(currentName, errorMsg string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "✏️ <b>Зміна академічної групи для %s</b>\n\n", html.EscapeString(currentName))
+	fmt.Fprintf(&b, "✏️ <b>Змінити групу · %s</b>\n\n", html.EscapeString(currentName))
 
 	if errorMsg != "" {
 		fmt.Fprintf(&b, "❌ <b>%s</b>\n\n", html.EscapeString(errorMsg))
 	}
 
-	b.WriteString("Надішли нову назву академічної групи КПІ (наприклад, <code>ІП-22</code>):")
+	b.WriteString("Надішли нову назву групи КПІ (наприклад, <code>ІП-22</code>):")
 	return b.String()
 }
 
@@ -1087,12 +1093,12 @@ func groupPromptBackKeyboard(callback string) gotgbot.InlineKeyboardMarkup {
 
 func formatGroupBindPicker(chatTitle string, groups []model.BotGroup) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "🔗 <b>Прив'язка чату «%s»</b>\n\n", html.EscapeString(chatTitle))
+	fmt.Fprintf(&b, "🔗 <b>Прив'язка «%s»</b>\n\n", html.EscapeString(chatTitle))
 
 	if len(groups) == 0 {
-		b.WriteString("У тебе ще немає створених груп. Натисни «➕ Нова група», щоб ввести академічну групу КПІ та прив'язати цей чат.")
+		b.WriteString("Створи нову групу кнопкою нижче:")
 	} else {
-		b.WriteString("Обери збережену групу зі списку нижче або створи нову:")
+		b.WriteString("Обери групу або створи нову:")
 	}
 	return b.String()
 }
@@ -1129,7 +1135,7 @@ func formatUserName(u *gotgbot.User) string {
 
 func formatGroupLessonsMenu(groupName string, lessons []model.UniqueLesson, notice string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "🔗 <b>Посилання на заняття групи %s</b>\n\n", html.EscapeString(groupName))
+	fmt.Fprintf(&b, "🔗 <b>Посилання · %s</b>\n\n", html.EscapeString(groupName))
 
 	if notice != "" {
 		b.WriteString(notice)
@@ -1137,7 +1143,7 @@ func formatGroupLessonsMenu(groupName string, lessons []model.UniqueLesson, noti
 	}
 
 	if len(lessons) == 0 {
-		b.WriteString("📭 У розкладі групи не знайдено занять для додавання посилань.\n")
+		b.WriteString("📭 У розкладі групи ще немає занять.\n")
 		return b.String()
 	}
 
@@ -1150,7 +1156,7 @@ func formatGroupLessonsMenu(groupName string, lessons []model.UniqueLesson, noti
 		fmt.Fprintf(&b, "• %s <i>%s</i>\n", html.EscapeString(l.Subject), mode)
 	}
 
-	b.WriteString("\nОбери заняття зі списку нижче, щоб додати або змінити посилання:")
+	b.WriteString("\nОбери заняття:")
 	return b.String()
 }
 
@@ -1192,61 +1198,64 @@ func groupURLPromptKeyboard(groupID string, hasExistingURL bool, hash string) go
 
 func formatUserSettings(user model.User, holidays ...model.HolidayPeriod) string {
 	var b strings.Builder
-	b.WriteString("⚙️ <b>Особисті налаштування</b>\n\n")
+	b.WriteString("⚙️ <b>Налаштування</b>\n\n")
 	if user.NotificationsEnabled {
-		b.WriteString("• <b>Сповіщення про пари:</b> 🔔 Увімкнено\n<i>Бот надсилатиме сповіщення за 10 хвилин до початку та на початку кожної пари.</i>")
+		b.WriteString("<b>Сповіщення</b> — увімкнено\n<i>За 10 хв до пари та на її початку</i>")
 	} else {
-		b.WriteString("• <b>Сповіщення про пари:</b> 🔕 Вимкнено\n<i>Сповіщення про пари вимкнено. Ти не отримуватимеш нагадувань.</i>")
+		b.WriteString("<b>Сповіщення</b> — вимкнено")
 	}
 	b.WriteString("\n\n")
 	if user.ScheduleLocked {
-		b.WriteString("• <b>Захист персонального розкладу:</b> 🔒 Увімкнено\n<i>Кнопки під повідомленнями з твоїм розкладом (/me_today, /me_tomorrow, /me_week) у групах працюють лише для тебе — інші учасники не зможуть замінити його своїм.</i>")
+		b.WriteString("<b>Захист у групах</b> — увімкнено\n<i>Чужі не зможуть гортати твій /me_* розклад</i>")
 	} else {
-		b.WriteString("• <b>Захист персонального розкладу:</b> 🔓 Вимкнено\n<i>Будь-хто в групі може натиснути кнопки під повідомленням з твоїм розкладом (/me_today, /me_tomorrow, /me_week) — тоді повідомлення покаже розклад того, хто натиснув.</i>")
+		b.WriteString("<b>Захист у групах</b> — вимкнено\n<i>Чужі можуть гортати твій /me_* розклад</i>")
 	}
 	if len(holidays) > 0 {
 		todayStr := nowKyiv().Format("2006-01-02")
 		if active := findActivePeriod(holidays, todayStr); active != nil {
-			fmt.Fprintf(&b, "\n\n<i>Пауза розкладу: %s (зараз)</i>", html.EscapeString(formatPeriodRange(*active)))
+			fmt.Fprintf(&b, "\n\n<b>Пауза</b> — %s <i>(активна)</i>", html.EscapeString(formatPeriodRange(*active)))
 		} else if len(holidays) == 1 {
-			fmt.Fprintf(&b, "\n\n<i>Пауза розкладу: %s</i>", html.EscapeString(formatPeriodRange(holidays[0])))
+			fmt.Fprintf(&b, "\n\n<b>Пауза</b> — %s", html.EscapeString(formatPeriodRange(holidays[0])))
 		} else {
-			fmt.Fprintf(&b, "\n\n<i>Пауза розкладу: задано періодів — %d</i>", len(holidays))
+			fmt.Fprintf(&b, "\n\n<b>Пауза</b> — %d %s", len(holidays), pluralUA(len(holidays), "період", "періоди", "періодів"))
 		}
 	}
 	return b.String()
 }
 
 func userSettingsKeyboard(user model.User, holidays ...model.HolidayPeriod) gotgbot.InlineKeyboardMarkup {
-	notifyText := "🔔 Сповіщення: Увімкнено"
+	notifyText := "🔔 Сповіщення · Увімкнено"
 	if !user.NotificationsEnabled {
-		notifyText = "🔕 Сповіщення: Вимкнено"
+		notifyText = "🔕 Сповіщення · Вимкнено"
 	}
-	lockText := "🔓 Захист розкладу: Вимкнено"
+	lockText := "🔓 Захист у групах · Вимкнено"
 	if user.ScheduleLocked {
-		lockText = "🔒 Захист розкладу: Увімкнено"
+		lockText = "🔒 Захист у групах · Увімкнено"
 	}
-	pauseText := "Пауза на канікули"
+	pauseText := "🏖 Пауза"
 	if len(holidays) > 0 {
-		pauseText = fmt.Sprintf("Пауза на канікули (%d)", len(holidays))
+		pauseText = fmt.Sprintf("🏖 Пауза (%d)", len(holidays))
 	}
 	return gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{{Text: notifyText, CallbackData: "settings:toggle_notify"}},
 			{{Text: lockText, CallbackData: "settings:toggle_lock"}},
-			{{Text: pauseText, CallbackData: "settings:holidays"}},
-			{{Text: "◀️ Назад", CallbackData: menuCallbackData("back")}},
+			{
+				{Text: "🔗 Посилання", CallbackData: "settings:urls"},
+				{Text: pauseText, CallbackData: "settings:holidays"},
+			},
+			{{Text: "◀️ Головне меню", CallbackData: menuCallbackData("back")}},
 		},
 	}
 }
 
 func formatGroupSyncConfirm(callerName, groupName string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "🔄 <b>Синхронізація посилань з групою %s</b>\n\n", html.EscapeString(groupName))
-	fmt.Fprintf(&b, "👤 <b>%s</b>, ця дія перезапише встановлені у твоєму персональному розкладі посилання посиланнями з налаштувань групи <b>%s</b> (якщо такі налаштовані).\n\n", html.EscapeString(callerName), html.EscapeString(groupName))
-	b.WriteString("Будуть замінені лише посилання для спільних занять, які налаштовані в конфігурації цієї групи. Посилання для інших занять залишаться без змін.\n\n")
-	b.WriteString("Продовжити?")
-	return b.String()
+	return fmt.Sprintf(
+		"🔄 <b>Синхронізація · %s</b>\n\n"+
+			"<b>%s</b>, оновити посилання для спільних занять із налаштувань групи?\n"+
+			"<i>Інші твої заняття залишаться без змін.</i>",
+		html.EscapeString(groupName), html.EscapeString(callerName),
+	)
 }
 
 func groupSyncKeyboard(callerID int64) gotgbot.InlineKeyboardMarkup {
@@ -1262,9 +1271,9 @@ func groupSyncKeyboard(callerID int64) gotgbot.InlineKeyboardMarkup {
 
 func formatGroupSyncSuccess(callerName, groupName string, updatedCount int) string {
 	if updatedCount == 0 {
-		return fmt.Sprintf("ℹ️ <b>%s</b>, посилання синхронізовано з налаштуваннями групи <b>%s</b>. Нових посилань для твоїх занять у групі не знайдено.", html.EscapeString(callerName), html.EscapeString(groupName))
+		return fmt.Sprintf("ℹ️ <b>%s</b>, для <b>%s</b> нових посилань немає.", html.EscapeString(callerName), html.EscapeString(groupName))
 	}
-	return fmt.Sprintf("✅ <b>%s</b>, посилання на онлайн-заняття успішно синхронізовано з налаштуваннями групи <b>%s</b>! (Оновлено занять: %d)", html.EscapeString(callerName), html.EscapeString(groupName), updatedCount)
+	return fmt.Sprintf("✅ <b>%s</b>, оновлено посилань з <b>%s</b>: %d.", html.EscapeString(callerName), html.EscapeString(groupName), updatedCount)
 }
 
 const pingUsersPerPage = 5
@@ -1313,7 +1322,7 @@ func isValidUsernameChars(s string) bool {
 
 func formatGroupPingMenu(groupName string, users []string, notice string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "📣 <b>Налаштування команди /ping</b>\nГрупа: <b>%s</b>\n\n", html.EscapeString(groupName))
+	fmt.Fprintf(&b, "📣 <b>/ping · %s</b>\n\n", html.EscapeString(groupName))
 
 	if notice != "" {
 		b.WriteString(notice)
@@ -1321,19 +1330,17 @@ func formatGroupPingMenu(groupName string, users []string, notice string) string
 	}
 
 	if len(users) == 0 {
-		b.WriteString("<i>Список користувачів для /ping порожній.</i>\n\n" +
-			"Додай користувачів кнопкою нижче або командою <code>/ping set @user1 @user2</code> у груповому чаті.")
+		b.WriteString("<i>Список порожній.</i>\n\nДодай кнопкою нижче або командою <code>/ping set @u1 @u2</code> у чаті.")
 		return b.String()
 	}
 
-	b.WriteString("Підключені користувачі:\n<blockquote>")
+	b.WriteString("<blockquote>")
 	var tags []string
 	for _, u := range users {
 		tags = append(tags, "@"+html.EscapeString(u))
 	}
 	b.WriteString(strings.Join(tags, " "))
-	b.WriteString("</blockquote>\n\n")
-	b.WriteString("Обери користувача зі списку нижче, щоб видалити його:")
+	b.WriteString("</blockquote>\n\nНатисни на юзернейм нижче, щоб прибрати:")
 
 	return b.String()
 }
@@ -1380,10 +1387,10 @@ func groupPingKeyboard(groupID string, users []string, page int) gotgbot.InlineK
 	}
 
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "➕ Додати користувачів", CallbackData: groupCallbackPrefix + "ping_add:" + groupID},
+		{Text: "➕ Додати", CallbackData: groupCallbackPrefix + "ping_add:" + groupID},
 	})
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "◀️ Назад до налаштувань", CallbackData: groupCallbackPrefix + "view:" + groupID},
+		{Text: "◀️ Назад", CallbackData: groupCallbackPrefix + "view:" + groupID},
 	})
 
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
@@ -1391,14 +1398,14 @@ func groupPingKeyboard(groupID string, users []string, page int) gotgbot.InlineK
 
 func formatGroupPingAddPrompt(groupName string, notice string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "➕ <b>Додавання користувачів для /ping</b>\nГрупа: <b>%s</b>\n\n", html.EscapeString(groupName))
+	fmt.Fprintf(&b, "➕ <b>Додати в /ping · %s</b>\n\n", html.EscapeString(groupName))
 
 	if notice != "" {
 		b.WriteString(notice)
 		b.WriteString("\n\n")
 	}
 
-	b.WriteString("Надішли список юзернеймів через пробіл або з нового рядка (наприклад: <code>@user1 @user2 @user3</code>):")
+	b.WriteString("Надішли юзернейми через пробіл або з нового рядка:")
 	return b.String()
 }
 
@@ -1412,15 +1419,14 @@ func groupPingAddKeyboard(groupID string) gotgbot.InlineKeyboardMarkup {
 
 func formatGroupPingSetConfirm(callerName, groupName string, users []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "⚙️ <b>Оновлення списку /ping</b>\n\n")
-	fmt.Fprintf(&b, "👤 <b>%s</b>, ця дія замінить поточний список користувачів для команди /ping у групі <b>%s</b> на новий (користувачів: %d):\n\n", html.EscapeString(callerName), html.EscapeString(groupName), len(users))
+	fmt.Fprintf(&b, "📣 <b>Оновити /ping · %s</b>\n\n", html.EscapeString(groupName))
+	fmt.Fprintf(&b, "<b>%s</b>, замінити список на новий (%d):\n\n", html.EscapeString(callerName), len(users))
 
 	var tags []string
 	for _, u := range users {
 		tags = append(tags, "@"+html.EscapeString(u))
 	}
-	fmt.Fprintf(&b, "<blockquote>%s</blockquote>\n\n", strings.Join(tags, " "))
-	b.WriteString("Продовжити?")
+	fmt.Fprintf(&b, "<blockquote>%s</blockquote>", strings.Join(tags, " "))
 	return b.String()
 }
 
@@ -1436,7 +1442,7 @@ func groupPingSetKeyboard(pendingID string) gotgbot.InlineKeyboardMarkup {
 }
 
 func formatGroupPingSetSuccess(callerName, groupName string, count int) string {
-	return fmt.Sprintf("✅ <b>%s</b>, список користувачів для /ping у групі <b>%s</b> успішно оновлено! (Всього користувачів: %d)", html.EscapeString(callerName), html.EscapeString(groupName), count)
+	return fmt.Sprintf("✅ <b>%s</b>, список /ping для <b>%s</b> оновлено (%d).", html.EscapeString(callerName), html.EscapeString(groupName), count)
 }
 
 

@@ -286,7 +286,7 @@ func TestHolidayMenusAndCallbackDataLengths(t *testing.T) {
 		NotificationsEnabled: true,
 	}
 	cfgText := formatGroupConfig(g, "", true)
-	if !strings.Contains(cfgText, "Канікули / пауза:") || !strings.Contains(cfgText, "не задано") {
+	if !strings.Contains(cfgText, "Канікули:") || !strings.Contains(cfgText, "не задано") {
 		t.Errorf("expected group config to display holiday status, got:\n%s", cfgText)
 	}
 	cfgKb := groupConfigKeyboard(g, true)
@@ -318,7 +318,7 @@ func TestHolidayMenusAndCallbackDataLengths(t *testing.T) {
 		periods[i] = model.HolidayPeriod{ID: uuid.New(), StartDate: d, EndDate: d}
 	}
 	withHolSettings := formatUserSettings(u, periods...)
-	if !strings.Contains(withHolSettings, "Пауза розкладу:") {
+	if !strings.Contains(withHolSettings, "Пауза</b> —") {
 		t.Errorf("expected subtle pause line when user holidays are set, got:\n%s", withHolSettings)
 	}
 

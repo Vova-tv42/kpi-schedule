@@ -21,24 +21,24 @@ Commands are scoped via Telegram's `setMyCommands` API (`BotCommandScopeAllPriva
 
 | Command | Scope | Menu Description | Status | Action Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `/start` | DM / Groups | `Знайомство та головне меню` | ✅ Implemented | In DMs: onboarding screen or deep-link router (`bind_<chatID>`, `cfg_<groupID>`). In groups: introduces the bot and explains available commands. |
-| `/install` | DM only | `Інструкція та підключення розкладу` | ✅ Implemented | Shows synchronization options (browser extension vs browser console script) and step-by-step guides. |
-| `/link` | DM only | `Отримати код прив'язки браузерного розширення` | ✅ Implemented | Generates a 6-digit one-time code for Browser Extension pairing. |
-| `/urls` | DM only | `Посилання на онлайн-заняття` | ✅ Implemented | Interactive menu to manage custom lesson conference URLs (Zoom, Meet, etc.) with prompt-and-delete chat flow (see §3.4). |
-| `/today` | DM & Groups | DM: `Показати розклад на сьогодні`<br>Group: `Показати розклад групи на сьогодні` | ✅ Implemented | In DMs: shows today's personal classes. In groups: shows today's overall group schedule. |
-| `/tomorrow` | DM & Groups | DM: `Показати розклад на завтра`<br>Group: `Показати розклад групи на завтра` | ✅ Implemented | In DMs: shows tomorrow's personal classes. In groups: shows tomorrow's overall group schedule. |
-| `/week` | DM & Groups | DM: `Показати розклад на тиждень`<br>Group: `Показати розклад групи на тиждень` | ✅ Implemented | In DMs: shows personal week schedule. In groups: shows overall group schedule for a week. |
-| `/me_today` (`/me-today`) | DM & Groups | `Показати персональний розклад на сьогодні` | ✅ Implemented | Shows today's personal classes. In groups, prepends `👤 Розклад: <Користувач>` attributing who last triggered or navigated the schedule (see §3.5). |
-| `/me_tomorrow` (`/me-tomorrow`) | DM & Groups | `Показати персональний розклад на завтра` | ✅ Implemented | Shows tomorrow's personal classes. In groups, carries caller attribution (see §3.5). |
-| `/me_week` (`/me-week`) | DM & Groups | `Показати персональний розклад на тиждень` | ✅ Implemented | Shows one academic week compactly. In groups, also carries caller attribution (see §3.5). |
-| `/group` | Chat Admins & DM | `Керування академічною групою` | ✅ Implemented | In DMs: interactive group management menu (create, view, edit academic group, unbind, delete, toggle notifications, manage admins, configure `/ping`). In groups: registered exclusively under `BotCommandScopeAllChatAdministrators` (invisible to regular members), providing secure callback buttons to configure in DM. |
-| `/group_today` (`/group-today`) | Groups only | `Показати розклад групи на сьогодні` | ✅ Implemented (Alias) | Legacy alias for `/today` in groups. Shows today's overall group schedule fetched directly from the secondary Campus API (`api.campus.kpi.ua`). |
-| `/group_tomorrow` (`/group-tomorrow`) | Groups only | `Показати розклад групи на завтра` | ✅ Implemented (Alias) | Legacy alias for `/tomorrow` in groups. Shows tomorrow's overall group schedule fetched directly from the secondary Campus API (`api.campus.kpi.ua`). |
-| `/group_week` (`/group-week`) | Groups only | `Показати розклад групи на тиждень` | ✅ Implemented (Alias) | Legacy alias for `/week` in groups. Shows overall group schedule for a week. |
-| `/group_url_sync` (`/group-url-sync`) | Groups only | `Синхронізувати посилання з розкладу групи` | ✅ Implemented | Synchronizes the caller's personal schedule lesson URLs with the URLs configured for the academic group bound to the chat (see §3.5). Prompts with a confirmation screen (Proceed/Cancel) that auto-deletes on action; replaces only identical lessons configured in the group settings. |
-| `/ping` | Groups only | Group: `Покликати учасників групи`<br>Admin: `Покликати учасників (/ping set для налаштування)` | ✅ Implemented | In groups: tags configured non-bot members (`@user1 @user2 ...`) in batches. Admins can execute `/ping set @u1 @u2 ...` to quickly override the ping roster with an auto-deleted confirmation prompt (see §3.5). |
-| `/settings` | DM only | `Особисті налаштування` | ✅ Implemented | Personal settings with in-place toggles: lesson reminders (10m before and at start, on by default), the personal schedule lock (off by default; see §3.5), and an optional low-emphasis pause-period setting (`Пауза на канікули`) to suppress DM alerts on specified dates. |
-| `/issues` | DM only | `Повідомити про помилку або запропонувати ідею` | ✅ Implemented | Files bug reports and feature requests through a guided type → title → description wizard, and lists the caller's own issues with their triage status. See [issues.md](issues.md). |
+| `/start` | DM / Groups | `Головне меню` | ✅ Implemented | In DMs: state-aware home screen or deep-link router (`bind_<chatID>`, `cfg_<groupID>`, `accept_<groupID>`). In groups: concise summary of available commands. |
+| `/install` | DM only | `Підключити розклад` | ✅ Implemented | Shows synchronization options (browser extension vs browser console script) and concise step-by-step guides. |
+| `/link` | DM only | `Код прив'язки розширення` | ✅ Implemented | Generates a 6-digit one-time code for Browser Extension pairing. |
+| `/urls` | DM only | `Посилання на заняття` | ✅ Implemented | Interactive menu to manage custom lesson conference URLs (Zoom, Meet, etc.) with prompt-and-delete chat flow (see §3.4). Also reachable from `/settings` (`settings:urls`). |
+| `/today` | DM & Groups | DM: `Розклад на сьогодні`<br>Group: `Розклад групи на сьогодні` | ✅ Implemented | In DMs: shows today's personal classes. In groups: shows today's overall group schedule. |
+| `/tomorrow` | DM & Groups | DM: `Розклад на завтра`<br>Group: `Розклад групи на завтра` | ✅ Implemented | In DMs: shows tomorrow's personal classes. In groups: shows tomorrow's overall group schedule. |
+| `/week` | DM & Groups | DM: `Розклад на тиждень`<br>Group: `Розклад групи на тиждень` | ✅ Implemented | In DMs: shows personal week schedule. In groups: shows overall group schedule for a week. |
+| `/me_today` (`/me-today`) | DM & Groups | `Мій розклад на сьогодні` | ✅ Implemented | Shows today's personal classes. In groups, prepends `👤 Розклад: <Користувач>` attributing who last triggered or navigated the schedule (see §3.5). |
+| `/me_tomorrow` (`/me-tomorrow`) | DM & Groups | `Мій розклад на завтра` | ✅ Implemented | Shows tomorrow's personal classes. In groups, carries caller attribution (see §3.5). |
+| `/me_week` (`/me-week`) | DM & Groups | `Мій розклад на тиждень` | ✅ Implemented | Shows one academic week compactly. In groups, also carries caller attribution (see §3.5). |
+| `/group` | Chat Admins & DM | DM: `Керування групами`<br>Admin: `Налаштувати групу` | ✅ Implemented | In DMs: compact group management menu (paired rows for links/`/ping`, notifications, holidays/admins, edit/bind, list/delete). In groups: registered exclusively under `BotCommandScopeAllChatAdministrators` (invisible to regular members), providing secure callback buttons to configure in DM. |
+| `/group_today` (`/group-today`) | Groups only | `Розклад групи на сьогодні` | ✅ Implemented (Alias) | Legacy alias for `/today` in groups. Shows today's overall group schedule fetched directly from the secondary Campus API (`api.campus.kpi.ua`). |
+| `/group_tomorrow` (`/group-tomorrow`) | Groups only | `Розклад групи на завтра` | ✅ Implemented (Alias) | Legacy alias for `/tomorrow` in groups. Shows tomorrow's overall group schedule fetched directly from the secondary Campus API (`api.campus.kpi.ua`). |
+| `/group_week` (`/group-week`) | Groups only | `Розклад групи на тиждень` | ✅ Implemented (Alias) | Legacy alias for `/week` in groups. Shows overall group schedule for a week. |
+| `/group_url_sync` (`/group-url-sync`) | Groups only | `Синхронізувати посилання групи` | ✅ Implemented | Synchronizes the caller's personal schedule lesson URLs with the URLs configured for the academic group bound to the chat (see §3.5). Prompts with a confirmation screen (Proceed/Cancel) that auto-deletes on action; replaces only identical lessons configured in the group settings. |
+| `/ping` | Groups only | Group: `Покликати учасників`<br>Admin: `Покликати учасників (/ping set)` | ✅ Implemented | In groups: tags configured non-bot members (`@user1 @user2 ...`) in batches. Admins can execute `/ping set @u1 @u2 ...` to quickly override the ping roster with an auto-deleted confirmation prompt (see §3.5). |
+| `/settings` | DM only | `Налаштування` | ✅ Implemented | Concise personal settings screen with in-place toggles for notifications (10m before & at start, on by default), group schedule lock (`Захист у групах`, off by default; see §3.5), plus paired shortcuts to lesson URLs (`🔗 Посилання`) and optional pause periods (`🏖 Пауза`). |
+| `/issues` | DM only | `Звернення та ідеї` | ✅ Implemented | Files bug reports and feature requests through a guided type → title → description wizard, and lists the caller's own issues with their triage status. See [issues.md](issues.md). |
 | `/help` | Both | `Довідка та інструкції` | Not yet built | FAQ, troubleshooting, and links to web extension. |
 
 
@@ -121,36 +121,40 @@ the same information with far less noise.
 Onboarding screens inside a single message, edited in place:
 
 ```text
-👋 Вітаю! Я покажу твій персональний розклад КПІ. …
-Щоб підключити розклад:
-Натисни «Як підключити розклад» нижче та обери зручний спосіб!
-[ 📥 Як підключити розклад ]  [ 🔗 Прив'язати акаунт ]
-[ 📅 Розклад на сьогодні ]                                               ← only if fresh
+👋 Розклад КПІ
 
-        ↓ Tapping [ 📥 Як підключити розклад ] (or /install)
+Персональний розклад із вибірковими дисциплінами та підгрупами.
 
-⚙️ Як підключити розклад My KPI?
-1️⃣ 🧩 Браузерне розширення (Chrome / Edge / Brave / Opera)
-2️⃣ 💻 Скрипт для консолі (швидко, без встановлення додатків)
+Підключи розклад через розширення або скрипт у браузері.
+[ 📥 Підключити ]  [ 🔑 Код прив'язки ]
+
+        ↓ (when synced & fresh)
+[ 📅 Сьогодні ]    [ ⚙️ Налаштування ]
+[ 📥 Підключити ]  [ 🔑 Код прив'язки ]
+
+        ↓ Tapping [ 📥 Підключити ] (or /install)
+
+📥 Підключити розклад
+1. Браузерне розширення — для регулярного оновлення (Chrome, Edge, Brave, Opera)
+2. Скрипт для консолі — разова синхронізація на my.kpi.ua без встановлення
 [ 🧩 Розширення ]  [ 💻 Скрипт (консоль) ]
 [ ◀️ Назад ]
 
         ├─→ Tapping [ 🧩 Розширення ]:
-        │   🧩 Встановлення розширення …
-        │   1️⃣ Завантаж архів (.zip)
-        │   2️⃣ Відкрий chrome://extensions
-        │   3️⃣ Увімкни «Режим розробника»
-        │   4️⃣ Натисни «Завантажити розпаковане»
+        │   🧩 Встановлення розширення
+        │   1. Завантаж архів кнопкою нижче
+        │   2. Відкрий chrome://extensions (або edge://extensions)
+        │   3. Увімкни Режим розробника
+        │   4. Натисни Завантажити розпаковане і обери папку
         │   [ 📥 Встановити розширення ] (external install URL)
         │   [ 🔑 Отримати код прив'язки ]
         │   [ ◀️ Назад ]
         │
         └─→ Tapping [ 💻 Скрипт (консоль) ]:
-            💻 Синхронізація через консоль браузера
-            ⚠️ Важливо: запустити саме на сайті my.kpi.ua!
-            1️⃣ Увійди на my.kpi.ua
-            2️⃣ Натисни F12 -> Console
-            3️⃣ Скопіюй скрипт і натисни Enter:
+            💻 Скрипт для консолі
+            1. Увійди на my.kpi.ua
+            2. Натисни F12 → Console
+            3. Скопіюй і виконай:
             <pre><code class="language-javascript">(async c=>{...})('742918');</code></pre>
             [ 🔄 Оновити скрипт ]
             [ ◀️ Назад ]  [ 🗓 Показати розклад ]
@@ -160,15 +164,13 @@ Onboarding screens inside a single message, edited in place:
 view. The schedule screens (§3.1, §3.2) deliberately have **no route back** to onboarding —
 it is a one-way path.
 
-The start screen is **state-aware** (`Service.ScheduleFreshness`, no network calls), but only
-additively — the onboarding text, install button, and the link button are present in every state, so
-re-pairing and re-installation guidance are always accessible:
+The start screen is **state-aware** (`Service.ScheduleFreshness`, no network calls), keeping `Підключити` and `Код прив'язки` always accessible while surfacing `Сьогодні` and `Налаштування` for synced users:
 
-| State | Extra note | Extra button |
+| State | Extra note | Buttons |
 | :--- | :--- | :--- |
-| No schedule pushed yet | — | — |
-| Pushed, but stale | ⚠️ synced, but may be outdated — sync again | — |
-| Pushed and fresh | ✅ already synced | `📅 Розклад на сьогодні` |
+| No schedule pushed yet | `Підключи розклад через розширення або скрипт у браузері.` | `Підключити`, `Код прив'язки` |
+| Pushed, but stale | `⚠️ Розклад застарів — онови його через розширення або скрипт.` | `Підключити`, `Код прив'язки`, `Налаштування` |
+| Pushed and fresh | `✅ Розклад синхронізовано.` | `Сьогодні`, `Налаштування`, `Підключити`, `Код прив'язки` |
 
 `◀️ Назад` re-evaluates this state rather than restoring a snapshot, so a student who pairs
 the extension in another tab and then goes back sees the updated screen.
@@ -207,19 +209,19 @@ lessons (including offline classes in case they are cancelled or moved online).
 • Технології DevOps [Практ., Онлайн]
 • Основи розробки трансляторів [Практ., Офлайн]
 
-Обери заняття зі списку нижче, щоб додати або змінити посилання:
+Обери заняття:
 
 [ 🔗 Технології DevOps (Лек.) ]
 [ ➕ Технології DevOps (Практ.) ]
 [ ➕ Основи розробки трансляторів (Практ., Офлайн) ]
-[ 📅 До розкладу ]
+[ 📅 До розкладу ]  [ ⚙️ Налаштування ]
 
         ↓ (tapped a lesson, message edited in-place)
 
 🔗 Технології DevOps [Лек., Онлайн]
-Поточне посилання: https://zoom.us/...
+Поточне: https://zoom.us/...
 
-Надішли посилання на це заняття (Zoom, Google Meet тощо):
+Надішли нове посилання (Zoom, Meet тощо):
 
 [ 🗑 Видалити посилання ]
 [ ◀️ Назад ]
@@ -263,7 +265,7 @@ To prevent chat flooding, unauthorized modifications, and permission leaks:
   `👤 Розклад: <b>Ім'я Користувача (@username)</b>`
 - When any member clicks a navigation button (`◀️`, `📅 Сьогодні`, `▶️`, or week slots), the schedule is refetched for that specific clicking member, and the caller title updates dynamically in place.
 - If an unlinked member taps a navigation button, the group message is preserved and a personal popup alert is returned: `🔒 Твій акаунт ще не прив'язано...`.
-- **Personal schedule lock** (`users.schedule_locked`, toggled in DM via `/settings` → `[ 🔓/🔒 Захист розкладу ]`, **off by default**): when on, only the user whose schedule a `/me_*` message currently shows can press its buttons, so one message always shows one person's schedule. Anyone else gets a popup (`🔒 Власник цього розкладу заборонив іншим керувати ним...`) and the message is left untouched.
+- **Personal schedule lock** (`users.schedule_locked`, toggled in DM via `/settings` → `[ 🔓/🔒 Захист у групах · … ]`, **off by default**): when on, only the user whose schedule a `/me_*` message currently shows can press its buttons, so one message always shows one person's schedule. Anyone else gets a popup (`🔒 Власник цього розкладу заборонив іншим керувати ним...`) and the message is left untouched.
   - The owner is carried statelessly in the button's `callback_data` as a trailing Telegram ID — `nav:<action>:<date>:<ownerID>`, `week:goto:<offset>:<ownerID>`, `week:today:<ownerID>` (`week:noop` needs none) — and the owner's current setting is looked up on each press, so toggling the lock applies to messages already in the chat. The owner is whoever's schedule was last rendered into the message; with the lock off, a press by another member makes that member the new owner, as before.
   - Messages sent before owner tagging carry no owner segment and stay unrestricted. An owner who no longer exists in `users` is treated as unlocked.
   - The lock affects personal schedules only — group schedules (`/today`, `/tomorrow`, `/week` in groups; `gnav:`/`gweek:`) remain navigable by every member.
@@ -325,9 +327,9 @@ To prevent chat flooding, unauthorized modifications, and permission leaks:
   - `YYYY-MM-DD - YYYY-MM-DD`
   - Single dates (`DD.MM.YYYY`, `DD.MM`, `YYYY-MM-DD`)
   - Range separators: `-`, `–`, `—`, `..`, or whitespace
-- **Management UX**: Modeled after the `/ping` roster — paginated list (5 periods/page) with 1-tap removal (`❌ <range>`), `[ ➕ Додати період ]` (auto-deletes the user's DM message via `deleteMessage` and edits the prompt in place), and `[ 🗑 Очистити всі ]`. Callback data uses 8-char UUID prefixes to stay under Telegram's 64-byte limit.
+- **Management UX**: Modeled after the `/ping` roster — paginated list (5 periods/page) with 1-tap removal (`❌ <range>`), `[ ➕ Додати ]` and `[ 🗑 Очистити ]` paired on one row (auto-deletes the user's DM message via `deleteMessage` and edits the prompt in place). Callback data uses 8-char UUID prefixes to stay under Telegram's 64-byte limit.
 - **DM Prompt Isolation**: Active DM prompts (`user_group_prompts`, `user_url_prompts`) are ignored in group chats so an open DM input prompt never intercepts or deletes group messages.
-- **Low-Emphasis Personal Pause (`/settings`)**: Personal schedules from `my.kpi.ua` already exclude days without classes, so personal pause periods (`user_holiday_periods`) sit subtly at the bottom of `/settings` directly above `◀️ Назад` as `[ Пауза на канікули ]` (no extra body text unless at least one period is configured).
+- **Low-Emphasis Personal Pause (`/settings`)**: Personal schedules from `my.kpi.ua` already exclude days without classes, so personal pause periods (`user_holiday_periods`) sit paired with `🔗 Посилання` (`settings:urls`) directly above `◀️ Головне меню` as `[ 🏖 Пауза ]` (no extra body text unless at least one period is configured).
 - **Schedule Command Behavior**:
   - **Group commands** (`/today`, `/tomorrow`, `/week`, `/group_today`, `/group_tomorrow`, `/group_week`, and inline navigation): When a target date (day view) or week (`offset == 0` with today paused, or all Mon–Sat days paused) matches a configured group period, the bot short-circuits **before** calling `api.campus.kpi.ua` and displays `🏖 Зараз канікули — занять немає!` with the active period range and standard navigation buttons. Partial holiday weeks filter out paused days.
   - **Personal commands** (`/today`, `/tomorrow`, `/week` in DM; `/me_today`, `/me_tomorrow`, `/me_week` in groups): Show the same holiday message when an explicit personal pause period matches **or** automatically when the user's synced `user_lessons` has zero classes across the entire target calendar week (Mon–Sun). Free days inside an otherwise active study week continue showing `🎉 Пар немає — вихідний!`.
