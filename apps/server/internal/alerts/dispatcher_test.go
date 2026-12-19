@@ -129,6 +129,9 @@ func TestDispatcherPersonalAlerts(t *testing.T) {
 	if res.PersonalAlertsSent != 1 || len(sender.sentMessages) != 1 {
 		t.Fatalf("expected 1 alert, got %d (sent: %d)", res.PersonalAlertsSent, len(sender.sentMessages))
 	}
+	if len(res.PersonalRecipientIDs) != 1 || res.PersonalRecipientIDs[0] != 999111 {
+		t.Fatalf("expected PersonalRecipientIDs [999111], got %v", res.PersonalRecipientIDs)
+	}
 	msg1 := sender.sentMessages[0]
 	if msg1.ChatID != 999111 {
 		t.Errorf("expected chatID 999111, got %d", msg1.ChatID)

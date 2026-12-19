@@ -5,17 +5,30 @@
 	import {
 		Database,
 		Activity,
-		Server,
 		RefreshCw,
 		ArrowUpRight,
-		Clock,
-		Zap,
-		Layers
+		Users,
+		UserCheck,
+		MessageSquare
 	} from 'lucide-svelte';
 
 	interface TableMeta {
 		name: string;
 		row_count: number;
+	}
+
+	interface ConnectedAcademicGroup {
+		academic_group_name: string;
+		faculty: string;
+		chat_count: number;
+	}
+
+	interface BotStats {
+		registered_users: number;
+		synced_users: number;
+		connected_tg_groups: number;
+		configured_groups: number;
+		academic_groups: ConnectedAcademicGroup[];
 	}
 
 	interface ActionItem {
@@ -31,10 +44,15 @@
 	const user = $derived(page.data.user);
 
 	let tables = $state<TableMeta[]>([]);
+	let botStats = $state<BotStats | null>(null);
 	let recentActions = $state<ActionItem[]>([]);
 	let totalActionsCount = $state<number>(0);
+	let uniqueUsersCount = $state<number>(0);
+	let uniqueUsers24hCount = $state<number>(0);
+	let retentionHours = $state<number>(72);
 	let loading = $state(true);
 	let tablesLoading = $state(false);
+	let statsLoading = $state(false);
 	let error = $state<string | null>(null);
 
 	let totalRows = $derived(
@@ -52,17 +70,39 @@
 				const data = await res.json();
 				recentActions = data.actions || [];
 				totalActionsCount = data.total || 0;
+				uniqueUsersCount = data.unique_users || 0;
+				uniqueUsers24hCount = data.unique_users_24h || 0;
+				retentionHours = data.retention_hours || 72;
 			}
 		} catch (err: any) {
 			console.error('Failed to load recent telemetry actions:', err);
 		}
 
-		// Check if VM is awake or if user previously loaded tables
-		if (serverStatus.data.status === 'awake' || tables.length > 0) {
-			await loadTablesData();
+		// Check if VM is awake or if admin previously loaded live data
+		if (serverStatus.data.status === 'awake' || tables.length > 0 || botStats !== null) {
+			await loadLiveServerData();
 		}
 
 		loading = false;
+	}
+
+	async function loadLiveServerData() {
+		await Promise.all([loadTablesData(), loadBotStats()]);
+		serverStatus.checkStatus();
+	}
+
+	async function loadBotStats() {
+		statsLoading = true;
+		try {
+			const res = await fetch('/api/stats');
+			if (res.ok) {
+				botStats = await res.json();
+			}
+		} catch (err: any) {
+			console.error('Failed to fetch bot stats:', err);
+		} finally {
+			statsLoading = false;
+		}
 	}
 
 	async function loadTablesData() {
@@ -72,7 +112,6 @@
 			if (res.ok) {
 				const data = await res.json();
 				tables = data.tables || [];
-				serverStatus.checkStatus();
 			}
 		} catch (err: any) {
 			console.error('Failed to fetch tables:', err);
@@ -136,16 +175,30 @@
 	{/if}
 
 	<!-- Metric Cards Grid -->
-	<div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-		<!-- Card 1: Active Tables -->
+	<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+		<!-- Card 1: Unique Active Users (Telemetry / NeonDB - always available) -->
 		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs relative overflow-hidden shadow-xs dark:shadow-none">
 			<div class="flex items-center justify-between text-slate-500 dark:text-[#94a3b8] mb-2">
-				<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b]">Active Tables</span>
-				<Database size={16} class="text-emerald-600 dark:text-[#d4ff32]" />
+				<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b]">Unique Users</span>
+				<Users size={16} class="text-emerald-600 dark:text-[#d4ff32]" />
 			</div>
 			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">
-				{#if tables.length > 0}
-					{tables.length}
+				{uniqueUsersCount.toLocaleString()}
+			</div>
+			<div class="text-[11px] font-mono text-slate-500 dark:text-[#64748b] mt-1">
+				24h: {uniqueUsers24hCount.toLocaleString()} • Last {retentionHours}h (anonymous)
+			</div>
+		</div>
+
+		<!-- Card 2: Registered Users (Live SQLite) -->
+		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs relative overflow-hidden shadow-xs dark:shadow-none">
+			<div class="flex items-center justify-between text-slate-500 dark:text-[#94a3b8] mb-2">
+				<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b]">Registered Users</span>
+				<UserCheck size={16} class="text-emerald-600 dark:text-[#10b981]" />
+			</div>
+			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">
+				{#if botStats !== null}
+					{botStats.registered_users.toLocaleString()}
 				{:else if serverStatus.data.status === 'sleeping'}
 					<span class="text-amber-600 dark:text-amber-400 text-xl font-mono">STANDBY</span>
 				{:else}
@@ -153,19 +206,23 @@
 				{/if}
 			</div>
 			<div class="text-[11px] font-mono text-slate-500 dark:text-[#64748b] mt-1">
-				SQLite Storage Schema
+				{#if botStats !== null}
+					{botStats.synced_users.toLocaleString()} with synced schedule
+				{:else}
+					SQLite users table
+				{/if}
 			</div>
 		</div>
 
-		<!-- Card 2: Total Records -->
+		<!-- Card 3: Connected TG Groups (Live SQLite) -->
 		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs relative overflow-hidden shadow-xs dark:shadow-none">
 			<div class="flex items-center justify-between text-slate-500 dark:text-[#94a3b8] mb-2">
-				<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b]">Indexed Records</span>
-				<Server size={16} class="text-emerald-600 dark:text-[#10b981]" />
+				<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b]">Connected TG Groups</span>
+				<MessageSquare size={16} class="text-violet-600 dark:text-violet-400" />
 			</div>
 			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">
-				{#if tables.length > 0}
-					{totalRows.toLocaleString()}
+				{#if botStats !== null}
+					{botStats.connected_tg_groups.toLocaleString()}
 				{:else if serverStatus.data.status === 'sleeping'}
 					<span class="text-amber-600 dark:text-amber-400 text-xl font-mono">STANDBY</span>
 				{:else}
@@ -173,11 +230,15 @@
 				{/if}
 			</div>
 			<div class="text-[11px] font-mono text-slate-500 dark:text-[#64748b] mt-1">
-				Across all tables
+				{#if botStats !== null}
+					{botStats.configured_groups.toLocaleString()} total configured
+				{:else}
+					Bound Telegram chats
+				{/if}
 			</div>
 		</div>
 
-		<!-- Card 3: Total Telemetry Events -->
+		<!-- Card 4: Total Telemetry Events -->
 		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs relative overflow-hidden shadow-xs dark:shadow-none">
 			<div class="flex items-center justify-between text-slate-500 dark:text-[#94a3b8] mb-2">
 				<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b]">Total Telemetry Events</span>
@@ -186,6 +247,82 @@
 			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">
 				{totalActionsCount.toLocaleString()}
 			</div>
+			<div class="text-[11px] font-mono text-slate-500 dark:text-[#64748b] mt-1">
+				Retention window: {retentionHours}h
+			</div>
+		</div>
+	</div>
+
+	<!-- Connected Academic Groups Breakdown -->
+	<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] rounded-xs shadow-xs dark:shadow-none">
+		<div class="px-4 py-3 border-b border-slate-300 dark:border-[#252b3b] flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-[#151922]">
+			<div class="flex items-center gap-2">
+				<MessageSquare size={16} class="text-violet-600 dark:text-violet-400" />
+				<h3 class="font-display font-semibold text-base text-slate-950 dark:text-[#f1f5f9]">
+					Connected Academic Groups
+				</h3>
+				{#if botStats !== null}
+					<span class="text-[11px] font-mono px-1.5 py-0.5 rounded-xs bg-violet-100 text-violet-900 border border-violet-300 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30 font-semibold">
+						{botStats.connected_tg_groups} TG {botStats.connected_tg_groups === 1 ? 'chat' : 'chats'}
+					</span>
+				{/if}
+			</div>
+			<span class="text-[11px] font-mono text-slate-500 dark:text-[#64748b]">
+				Chat IDs &amp; titles excluded
+			</span>
+		</div>
+
+		<div class="p-4">
+			{#if statsLoading}
+				<div class="py-4 text-center text-xs font-mono text-slate-500 dark:text-[#64748b]">
+					<RefreshCw size={16} class="animate-spin text-violet-600 dark:text-violet-400 mx-auto mb-1.5" />
+					Loading connected groups...
+				</div>
+			{:else if botStats === null}
+				<div class="py-3 text-center space-y-2.5">
+					{#if serverStatus.data.status === 'sleeping'}
+						<p class="text-xs text-amber-700 dark:text-amber-400 font-mono font-medium">
+							Main server is currently in Scale-to-Zero standby.
+						</p>
+						<button
+							onclick={loadLiveServerData}
+							class="px-3 py-1.5 bg-[#ccf600] hover:bg-[#bde800] text-black font-bold text-xs uppercase tracking-wider rounded-xs border border-black shadow-[2px_2px_0px_#090d16] dark:border-transparent dark:bg-[#d4ff32] dark:hover:bg-[#e2f952] dark:shadow-none transition-colors cursor-pointer"
+						>
+							Wake Server &amp; Load Live Stats
+						</button>
+					{:else}
+						<p class="text-xs font-mono text-slate-500 dark:text-[#64748b]">
+							Live group stats not loaded yet.
+						</p>
+						<button
+							onclick={loadLiveServerData}
+							class="px-3 py-1.5 border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:border-[#252b3b] dark:bg-[#181c26] dark:hover:bg-[#252b3b] dark:text-[#f1f5f9] font-mono text-xs uppercase tracking-wider rounded-xs transition-colors cursor-pointer"
+						>
+							Load Live Stats
+						</button>
+					{/if}
+				</div>
+			{:else if botStats.academic_groups.length === 0}
+				<p class="py-2 text-center text-xs font-mono text-slate-500 dark:text-[#64748b]">
+					No Telegram group chats are connected yet.
+				</p>
+			{:else}
+				<div class="flex flex-wrap gap-2">
+					{#each botStats.academic_groups as grp (`${grp.academic_group_name}:${grp.faculty}`)}
+						<div class="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xs border border-slate-300 bg-slate-50 dark:border-[#252b3b] dark:bg-[#181c26] font-mono text-xs">
+							<span class="font-bold text-slate-950 dark:text-[#f1f5f9]">{grp.academic_group_name}</span>
+							{#if grp.faculty}
+								<span class="text-slate-500 dark:text-[#94a3b8] text-[11px]">{grp.faculty}</span>
+							{/if}
+							{#if grp.chat_count > 1}
+								<span class="px-1.5 py-0.5 rounded-xs bg-violet-100 text-violet-900 dark:bg-violet-500/20 dark:text-violet-300 text-[10px] font-bold">
+									×{grp.chat_count}
+								</span>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
 		</div>
 	</div>
 
@@ -199,6 +336,11 @@
 					<h3 class="font-display font-semibold text-base text-slate-950 dark:text-[#f1f5f9]">
 						Database Tables
 					</h3>
+					{#if tables.length > 0}
+						<span class="text-[11px] font-mono text-slate-500 dark:text-[#64748b]">
+							({tables.length} • {totalRows.toLocaleString()} rows)
+						</span>
+					{/if}
 				</div>
 				<a
 					href="/database"
@@ -222,10 +364,10 @@
 								Main server is currently in Scale-to-Zero standby.
 							</p>
 							<button
-								onclick={loadTablesData}
+								onclick={loadLiveServerData}
 								class="px-3 py-1.5 bg-[#ccf600] hover:bg-[#bde800] text-black font-bold text-xs uppercase tracking-wider rounded-xs border border-black shadow-[2px_2px_0px_#090d16] dark:border-transparent dark:bg-[#d4ff32] dark:hover:bg-[#e2f952] dark:shadow-none transition-colors cursor-pointer"
 							>
-								Wake Server & Load Tables
+								Wake Server &amp; Load Tables
 							</button>
 						{:else}
 							<p class="text-slate-500 dark:text-[#64748b]">No database tables found</p>

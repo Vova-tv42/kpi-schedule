@@ -25,8 +25,9 @@ type TelegramSender interface {
 }
 
 type DispatchResult struct {
-	PersonalAlertsSent int `json:"personal_alerts_sent"`
-	GroupAlertsSent    int `json:"group_alerts_sent"`
+	PersonalAlertsSent   int     `json:"personal_alerts_sent"`
+	GroupAlertsSent      int     `json:"group_alerts_sent"`
+	PersonalRecipientIDs []int64 `json:"-"`
 }
 
 type Dispatcher struct {
@@ -66,6 +67,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, now time.Time) (DispatchResul
 	}
 	// Recipients ("user|<id>" / "group|<id>") that received a new alert in this run.
 	notified := make(map[string]bool)
+	seenPersonalRecipients := make(map[int64]bool)
 	defer d.deletePreviousAlerts(ctx, now, previous, notified)
 
 	nowKyiv := now.In(d.loc)
@@ -123,6 +125,10 @@ func (d *Dispatcher) Dispatch(ctx context.Context, now time.Time) (DispatchResul
 				} else {
 					result.PersonalAlertsSent++
 					notified[recipientKey("user", u.ID.String())] = true
+					if !seenPersonalRecipients[u.TelegramID] {
+						seenPersonalRecipients[u.TelegramID] = true
+						result.PersonalRecipientIDs = append(result.PersonalRecipientIDs, u.TelegramID)
+					}
 					if sentMsg != nil {
 						messageID = sentMsg.MessageId
 					}

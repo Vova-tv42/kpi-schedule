@@ -3,10 +3,14 @@ package telemetry
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -17,6 +21,7 @@ type IngestPayload struct {
 	StatusCode int            `json:"status_code"`
 	DurationMs int64          `json:"duration_ms"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
+	ActorHash  string         `json:"actor_hash,omitempty"`
 }
 
 // Client delivers anonymous action events to the admin dashboard ingestion endpoint.
@@ -86,9 +91,31 @@ func (c *Client) send(payload IngestPayload) {
 	_ = resp.Body.Close()
 }
 
+// HashActor returns a non-reversible, keyed pseudonymous tag (16 lowercase hex
+// chars) for distinguishing unique Telegram users in aggregate metrics without
+// transmitting or storing raw Telegram IDs. Returns "" when disabled or when
+// ingestKey is unset so hashes are never computed without a secret key.
+func (c *Client) HashActor(telegramUserID int64) string {
+	if c == nil || c.ingestURL == "" || c.ingestKey == "" || telegramUserID == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(c.ingestKey))
+	mac.Write([]byte("tg_user:"))
+	mac.Write([]byte(strconv.FormatInt(telegramUserID, 10)))
+	sum := mac.Sum(nil)
+	return hex.EncodeToString(sum[:8])
+}
+
 // ReportAction enqueues an action metric to the background worker.
 // It never blocks the caller and drops the event if the queue is full.
 func (c *Client) ReportAction(actionType, actionName string, statusCode int, durationMs int64, metadata map[string]any) {
+	c.ReportActionWithActor(actionType, actionName, statusCode, durationMs, metadata, "")
+}
+
+// ReportActionWithActor enqueues an action metric tagged with an optional
+// pseudonymous actor hash (produced by HashActor) for distinct-user counting.
+// It never blocks the caller and drops the event if the queue is full.
+func (c *Client) ReportActionWithActor(actionType, actionName string, statusCode int, durationMs int64, metadata map[string]any, actorHash string) {
 	if c == nil || c.ingestURL == "" || c.queue == nil {
 		return
 	}
@@ -99,6 +126,7 @@ func (c *Client) ReportAction(actionType, actionName string, statusCode int, dur
 		StatusCode: statusCode,
 		DurationMs: durationMs,
 		Metadata:   metadata,
+		ActorHash:  actorHash,
 	}
 
 	select {

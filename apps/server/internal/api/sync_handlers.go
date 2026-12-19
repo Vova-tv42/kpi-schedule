@@ -462,15 +462,15 @@ func (h *handlers) ingestAndStoreLessons(
 
 	if err := h.svc.db.ReplaceLessons(ctx, user.ID, lessonsToStore, enrichmentStatus, nil); err != nil {
 		if h.telemetry != nil {
-			h.telemetry.ReportAction(actionName, "schedule_sync", http.StatusInternalServerError, time.Since(start).Milliseconds(), nil)
+			h.telemetry.ReportActionWithActor(actionName, "schedule_sync", http.StatusInternalServerError, time.Since(start).Milliseconds(), nil, h.telemetry.HashActor(user.TelegramID))
 		}
 		return scheduleSyncResponse{}, http.StatusInternalServerError, fmt.Errorf("storing lessons: %w", err)
 	}
 
 	if h.telemetry != nil {
-		h.telemetry.ReportAction(actionName, "schedule_sync", http.StatusOK, time.Since(start).Milliseconds(), map[string]any{
+		h.telemetry.ReportActionWithActor(actionName, "schedule_sync", http.StatusOK, time.Since(start).Milliseconds(), map[string]any{
 			"lesson_count": len(lessonsToStore),
-		})
+		}, h.telemetry.HashActor(user.TelegramID))
 	}
 
 	return scheduleSyncResponse{

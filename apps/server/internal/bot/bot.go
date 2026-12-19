@@ -51,10 +51,28 @@ func (b *Bot) wrap(actionType, actionName string, fn handlers.Response) handlers
 			status = 500
 		}
 		if b.telemetry != nil {
-			b.telemetry.ReportAction(actionType, actionName, status, duration, nil)
+			var actorHash string
+			if ctx != nil && ctx.EffectiveUser != nil && !ctx.EffectiveUser.IsBot && shouldCountActor(actionType, ctx) {
+				actorHash = b.telemetry.HashActor(ctx.EffectiveUser.Id)
+			}
+			b.telemetry.ReportActionWithActor(actionType, actionName, status, duration, nil, actorHash)
 		}
 		return err
 	}
+}
+
+func shouldCountActor(actionType string, ctx *ext.Context) bool {
+	if actionType == "telegram_command" || actionType == "telegram_callback" {
+		return true
+	}
+	if ctx.EffectiveChat != nil && ctx.EffectiveChat.Type == "private" {
+		return true
+	}
+	// Group dash-command aliases (e.g. /group-today, /me-today) enter through onTextMessage.
+	if ctx.EffectiveMessage != nil && strings.HasPrefix(ctx.EffectiveMessage.Text, "/") {
+		return true
+	}
+	return false
 }
 
 // SetExtensionInstallURL overrides the external URL for installing the extension.

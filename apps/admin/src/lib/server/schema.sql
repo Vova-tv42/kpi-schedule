@@ -26,11 +26,13 @@ CREATE TABLE IF NOT EXISTS recent_actions (
     status_code INTEGER NOT NULL,
     duration_ms BIGINT NOT NULL DEFAULT 0,
     metadata JSONB,
+    actor_hash TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_recent_actions_created ON recent_actions (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_recent_actions_type ON recent_actions (action_type);
+CREATE INDEX IF NOT EXISTS idx_recent_actions_actor ON recent_actions (actor_hash) WHERE actor_hash IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS admin_settings (
     key TEXT PRIMARY KEY,

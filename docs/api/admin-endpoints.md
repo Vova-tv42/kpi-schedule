@@ -267,6 +267,25 @@ Setting the state a thread already has is a no-op: `"changed": false`, and the r
 { "status": "ok" }
 ```
 
+### 2.11 Get Bot Usage & Connected Group Stats
+- **Method**: `GET`
+- **Path**: `/api/v1/admin/stats`
+- **Access**: `read-only`, `read-write`, `superadmin`
+- **Semantics**: Computes aggregate user and Telegram group-chat counts directly from existing SQLite tables (`users`, `user_schedule_state`, `bot_groups`). `connected_tg_groups` counts only rows where `telegram_chat_id IS NOT NULL`, distinguishing live connected chats from unbound group configurations (`configured_groups`). `academic_groups` aggregates connected chats by `(academic_group_name, faculty)` — **never exposing** `telegram_chat_id`, `telegram_chat_title`, or `creator_telegram_id`.
+- **Response**: `200 OK`
+```json
+{
+  "registered_users": 42,
+  "synced_users": 28,
+  "connected_tg_groups": 6,
+  "configured_groups": 8,
+  "academic_groups": [
+    { "academic_group_name": "ІП-21", "faculty": "ФІОТ", "chat_count": 2 },
+    { "academic_group_name": "КВ-32", "faculty": "ФПМ", "chat_count": 1 }
+  ]
+}
+```
+
 ---
 
 ## 3. Environment Variables (Main Server)

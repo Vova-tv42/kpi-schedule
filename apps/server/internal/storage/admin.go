@@ -36,6 +36,70 @@ type QueryResult struct {
 	Truncated    bool             `json:"truncated,omitempty"`
 }
 
+// ConnectedAcademicGroup aggregates bound Telegram group chats by KPI academic
+// group without exposing Telegram chat IDs, chat titles, or creator IDs.
+type ConnectedAcademicGroup struct {
+	AcademicGroupName string `json:"academic_group_name"`
+	Faculty           string `json:"faculty"`
+	ChatCount         int64  `json:"chat_count"`
+}
+
+// BotStats holds aggregate usage counts read directly from existing SQLite tables.
+type BotStats struct {
+	RegisteredUsers  int64                    `json:"registered_users"`
+	SyncedUsers      int64                    `json:"synced_users"`
+	ConnectedGroups  int64                    `json:"connected_tg_groups"`
+	ConfiguredGroups int64                    `json:"configured_groups"`
+	AcademicGroups   []ConnectedAcademicGroup `json:"academic_groups"`
+}
+
+// GetBotStats returns aggregate user and connected Telegram group counts along
+// with the list of academic groups represented by connected Telegram chats.
+// No Telegram IDs, usernames, or private chat titles are included.
+func (db *DB) GetBotStats(ctx context.Context) (*BotStats, error) {
+	stats := &BotStats{
+		AcademicGroups: make([]ConnectedAcademicGroup, 0),
+	}
+
+	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&stats.RegisteredUsers); err != nil {
+		return nil, fmt.Errorf("counting users: %w", err)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM user_schedule_state WHERE lesson_count > 0`).Scan(&stats.SyncedUsers); err != nil {
+		return nil, fmt.Errorf("counting synced users: %w", err)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM bot_groups`).Scan(&stats.ConfiguredGroups); err != nil {
+		return nil, fmt.Errorf("counting bot groups: %w", err)
+	}
+	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM bot_groups WHERE telegram_chat_id IS NOT NULL`).Scan(&stats.ConnectedGroups); err != nil {
+		return nil, fmt.Errorf("counting connected telegram groups: %w", err)
+	}
+
+	rows, err := db.SQL.QueryContext(ctx, `
+		SELECT academic_group_name, faculty, COUNT(*) AS chat_count
+		FROM bot_groups
+		WHERE telegram_chat_id IS NOT NULL
+		GROUP BY academic_group_name, faculty
+		ORDER BY academic_group_name ASC, faculty ASC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("listing connected academic groups: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var g ConnectedAcademicGroup
+		if err := rows.Scan(&g.AcademicGroupName, &g.Faculty, &g.ChatCount); err != nil {
+			return nil, fmt.Errorf("scanning connected academic group: %w", err)
+		}
+		stats.AcademicGroups = append(stats.AcademicGroups, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return stats, nil
+}
+
 // GetTables returns user-defined SQLite tables with row counts.
 func (db *DB) GetTables(ctx context.Context) ([]TableInfo, error) {
 	rows, err := db.SQL.QueryContext(ctx, `

@@ -31,7 +31,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			LIMIT ${limit} OFFSET ${offset};
 		`;
 		countResult = await sql`
-			SELECT COUNT(*) as total FROM recent_actions
+			SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions
 			WHERE action_type = ${actionType} AND status_code = ${status} AND action_name ILIKE ${'%' + search + '%'};
 		`;
 	} else if (actionType && status !== null) {
@@ -43,7 +43,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			LIMIT ${limit} OFFSET ${offset};
 		`;
 		countResult = await sql`
-			SELECT COUNT(*) as total FROM recent_actions
+			SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions
 			WHERE action_type = ${actionType} AND status_code = ${status};
 		`;
 	} else if (actionType && search) {
@@ -55,7 +55,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			LIMIT ${limit} OFFSET ${offset};
 		`;
 		countResult = await sql`
-			SELECT COUNT(*) as total FROM recent_actions
+			SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions
 			WHERE action_type = ${actionType} AND action_name ILIKE ${'%' + search + '%'};
 		`;
 	} else if (status !== null && search) {
@@ -67,7 +67,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			LIMIT ${limit} OFFSET ${offset};
 		`;
 		countResult = await sql`
-			SELECT COUNT(*) as total FROM recent_actions
+			SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions
 			WHERE status_code = ${status} AND action_name ILIKE ${'%' + search + '%'};
 		`;
 	} else if (actionType) {
@@ -79,7 +79,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			LIMIT ${limit} OFFSET ${offset};
 		`;
 		countResult = await sql`
-			SELECT COUNT(*) as total FROM recent_actions WHERE action_type = ${actionType};
+			SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions WHERE action_type = ${actionType};
 		`;
 	} else if (status !== null) {
 		rows = await sql`
@@ -90,7 +90,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			LIMIT ${limit} OFFSET ${offset};
 		`;
 		countResult = await sql`
-			SELECT COUNT(*) as total FROM recent_actions WHERE status_code = ${status};
+			SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions WHERE status_code = ${status};
 		`;
 	} else if (search) {
 		rows = await sql`
@@ -101,7 +101,7 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			LIMIT ${limit} OFFSET ${offset};
 		`;
 		countResult = await sql`
-			SELECT COUNT(*) as total FROM recent_actions WHERE action_name ILIKE ${'%' + search + '%'};
+			SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions WHERE action_name ILIKE ${'%' + search + '%'};
 		`;
 	} else {
 		rows = await sql`
@@ -110,14 +110,32 @@ export const GET: RequestHandler = async ({ url, locals }) => {
 			ORDER BY created_at DESC
 			LIMIT ${limit} OFFSET ${offset};
 		`;
-		countResult = await sql`SELECT COUNT(*) as total FROM recent_actions;`;
+		countResult = await sql`SELECT COUNT(*) as total, COUNT(DISTINCT actor_hash) as unique_users FROM recent_actions;`;
 	}
 
+	const [last24hResult, retentionResult] = await Promise.all([
+		sql`
+			SELECT COUNT(DISTINCT actor_hash) as unique_users_24h
+			FROM recent_actions
+			WHERE actor_hash IS NOT NULL AND created_at >= NOW() - INTERVAL '24 hours';
+		`,
+		sql`
+			SELECT value FROM admin_settings WHERE key = 'retention_hours' LIMIT 1;
+		`
+	]);
+
 	const total = parseInt(countResult[0]?.total || '0', 10);
+	const uniqueUsers = parseInt(countResult[0]?.unique_users || '0', 10);
+	const uniqueUsers24h = parseInt(last24hResult[0]?.unique_users_24h || '0', 10);
+	const parsedRetention = parseInt(retentionResult[0]?.value || '72', 10);
+	const retentionHours = isNaN(parsedRetention) || parsedRetention <= 0 ? 72 : parsedRetention;
 
 	return json({
 		actions: rows,
 		total,
+		unique_users: uniqueUsers,
+		unique_users_24h: uniqueUsers24h,
+		retention_hours: retentionHours,
 		limit,
 		offset
 	});

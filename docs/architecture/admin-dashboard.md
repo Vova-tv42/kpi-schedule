@@ -117,7 +117,13 @@ The system defines three privilege tiers:
   - `extension_sync`: Schedule pushes from the browser extension.
   - `cron_alert`: Periodic lesson reminder dispatches.
   - `admin_action`: Dashboard-initiated SQLite mutations (`update_row:<table_name>`) and console executions (`custom_query`).
-- **Anonymity Guarantee**: All user-identifying attributes (Telegram IDs, user IDs, chat IDs, names, phone numbers, tokens) are strictly scrubbed before persistence.
+- **Anonymity Guarantee**: All user-identifying attributes (Telegram IDs, user IDs, chat IDs, names, phone numbers, tokens) are strictly scrubbed from `metadata` before persistence.
+- **Pseudonymous Unique-User Counting**: To count how many distinct users interact with or receive alerts from the bot without collecting extra personal data or waking the Fly VM, the Go server tags events with `actor_hash` — the first 16 lowercase hex chars of `HMAC-SHA256(ADMIN_INGEST_KEY, "tg_user:" + telegram_user_id)` — for:
+  - bot interactions (`telegram_command`, `telegram_callback`, private messages, and group slash-command aliases),
+  - successful personal lesson alert deliveries (`cron_alert` / `lesson_alert_delivery`, deduplicated per cron run; never emitted for group chat alerts), and
+  - extension/console schedule syncs (`extension_sync` / `console_sync` `schedule_sync`).
+  Raw Telegram IDs never leave the main server, and existing users do not need to re-configure anything. The ingest endpoint validates the 16-hex-char format and stores it in a dedicated nullable `recent_actions.actor_hash` column (and strips `actor_hash` from `metadata` if ever present). `GET /api/actions` **never returns `actor_hash` per row** — it only computes aggregate `unique_users` and `unique_users_24h` counts via `COUNT(DISTINCT actor_hash)`. Because `actor_hash` lives on `recent_actions`, it is automatically pruned along with the configured `retention_hours` window.
+- **Live Bot & Connected Group Stats (`GET /api/stats`)**: Proxies to the main server's `GET /api/v1/admin/stats` (only when the Fly VM is awake or when the admin explicitly clicks to wake it, preserving Scale-to-Zero). Displays total `registered_users` (`users` table), `synced_users` (`user_schedule_state` with `lesson_count > 0`), exact `connected_tg_groups` (`bot_groups` where `telegram_chat_id IS NOT NULL`), and connected academic groups aggregated by `(academic_group_name, faculty)` with `chat_count`. Telegram chat IDs, chat titles, and creator IDs are excluded from the payload.
 - **Resilience**: Telemetry dispatches via a bounded channel (100 capacity) with non-blocking drop and a 2s HTTP timeout. If the queue is full or the dashboard is unreachable, metrics are dropped without leaking goroutines or delaying server requests.
 
 ### 4.2 Retention Window & Free Tier Cleanup
