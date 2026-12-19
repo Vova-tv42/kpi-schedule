@@ -247,7 +247,7 @@ func TestDispatcherGroupAlerts(t *testing.T) {
 	currentTimePayload := campus.CurrentAcademicTime{
 		CurrentWeek: 1,
 	}
-	if err := db.CacheSet(ctx, "campus:current_time", currentTimePayload); err != nil {
+	if err := db.CacheSet(ctx, "time:current", currentTimePayload); err != nil {
 		t.Fatalf("seed current time cache: %v", err)
 	}
 
@@ -267,7 +267,8 @@ func TestDispatcherGroupAlerts(t *testing.T) {
 		},
 	}
 	schedPayload := campus.GroupScheduleResponse{
-		ScheduleFirstWeek: fridaySched,
+		ScheduleFirstWeek:  fridaySched,
+		ScheduleSecondWeek: fridaySched,
 	}
 	if err := db.CacheSet(ctx, "schedule:4402", schedPayload); err != nil {
 		t.Fatalf("seed group schedule cache: %v", err)
