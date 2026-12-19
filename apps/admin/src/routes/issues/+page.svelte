@@ -2,14 +2,12 @@
 	import { onMount } from 'svelte';
 	import Badge from '$lib/components/Badge.svelte';
 	import {
-		Inbox,
 		RefreshCw,
 		Search,
 		MessageSquare,
 		MessageSquareOff,
 		ChevronLeft,
-		ChevronRight,
-		Lock
+		ChevronRight
 	} from 'lucide-svelte';
 	import { page } from '$app/state';
 	import {
@@ -25,7 +23,6 @@
 	} from '$lib/issues';
 
 	const user = $derived(page.data.user);
-
 	const PAGE_SIZE = 25;
 
 	let issues = $state<Issue[]>([]);
@@ -38,7 +35,6 @@
 	let statusFilter = $state<string>('');
 	let typeFilter = $state<string>('');
 	let search = $state<string>('');
-	// Only applied on submit, so typing doesn't fire a request per keystroke.
 	let appliedSearch = $state<string>('');
 
 	const allCount = $derived(Object.values(statusCounts).reduce((sum, n) => sum + n, 0));
@@ -65,14 +61,13 @@
 			} else {
 				error = data?.message || data?.error || `HTTP ${res.status}`;
 			}
-		} catch (err: any) {
-			error = err?.message || 'Failed to fetch the issue queue';
+		} catch (err: unknown) {
+			error = err instanceof Error ? err.message : 'Failed to load issues';
 		} finally {
 			isLoading = false;
 		}
 	}
 
-	// Any filter change resets paging: page 3 of the old filter is meaningless.
 	function applyFilter(next: { status?: string; type?: string }) {
 		if (next.status !== undefined) statusFilter = next.status;
 		if (next.type !== undefined) typeFilter = next.type;
@@ -100,160 +95,184 @@
 </script>
 
 <svelte:head>
-	<title>KPI Schedule | Issue Queue</title>
+	<title>Issues · KPI Schedule Admin</title>
 </svelte:head>
 
-<div class="space-y-6">
-	<!-- Title Bar -->
-	<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-300 dark:border-[#252b3b] pb-4">
-		<div class="flex items-center gap-2">
-			<Inbox size={22} class="text-emerald-600 dark:text-[#d4ff32]" />
-			<h1 class="font-display font-extrabold text-2xl sm:text-3xl text-slate-950 dark:text-[#f1f5f9] tracking-tight">
-				ISSUE QUEUE
-			</h1>
+<div class="space-y-6 page-enter">
+	<!-- Header -->
+	<div class="flex flex-wrap items-center justify-between gap-4">
+		<div class="flex items-center gap-3">
+			<h1 class="text-2xl font-medium text-[var(--color-fg)] tracking-[-0.015em]">Issues</h1>
+			{#if user?.role === 'read-only'}
+				<Badge variant="amber">Read only</Badge>
+			{/if}
 		</div>
 
-		<div class="flex items-center gap-2.5">
-			{#if user?.role === 'read-only'}
-				<span class="text-[10px] px-2 py-1 rounded-xs bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/30 flex items-center gap-1 font-mono font-semibold uppercase tracking-wider">
-					<Lock size={10} /> Read-only
-				</span>
-			{/if}
-			<button
-				onclick={loadIssues}
-				disabled={isLoading}
-				class="p-2 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 text-slate-700 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-[#181c26] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9] rounded-xs transition-colors cursor-pointer shadow-xs dark:shadow-none"
-				title="Refresh issue queue"
-			>
-				<RefreshCw size={14} class={isLoading ? 'animate-spin text-emerald-600 dark:text-[#d4ff32]' : ''} />
-			</button>
-		</div>
+		<button
+			type="button"
+			onclick={loadIssues}
+			disabled={isLoading}
+			class="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer disabled:opacity-50"
+		>
+			<RefreshCw size={15} strokeWidth={1.5} class={isLoading ? 'animate-spin' : ''} />
+			<span>Refresh</span>
+		</button>
 	</div>
 
 	{#if error}
-		<div class="p-3.5 border border-red-300 bg-red-100 text-red-900 dark:border-[#ef4444]/40 dark:bg-[#ef4444]/10 dark:text-[#fca5a5] text-xs font-mono rounded-xs">
-			<div class="font-bold uppercase mb-0.5">[Queue Error]</div>
-			<div>{error}</div>
+		<div class="px-4 py-3 rounded-xl border border-[color-mix(in_srgb,var(--color-negative)_25%,transparent)] bg-[var(--color-negative-soft)] text-sm text-[var(--color-negative)]">
+			{error}
 		</div>
 	{/if}
 
-	<!-- Status Tabs -->
-	<div class="flex flex-wrap items-center gap-2">
-		<button
-			onclick={() => applyFilter({ status: '' })}
-			class="px-3 py-1.5 border rounded-xs text-xs font-mono uppercase tracking-wider transition-colors cursor-pointer {statusFilter === '' ? 'bg-[#ccf600]/25 border-slate-900 text-slate-950 font-bold dark:bg-[#d4ff32]/10 dark:border-[#d4ff32]/40 dark:text-[#d4ff32]' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100 dark:bg-[#181c26] dark:border-[#252b3b] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
-		>
-			All ({allCount})
-		</button>
-		{#each ISSUE_STATUSES as status (status.value)}
+	<!-- Unified queue card -->
+	<div class="rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)] overflow-hidden">
+		<!-- Status filter tabs (non-shifting dimensions) -->
+		<div class="px-5 border-b border-[var(--color-border)] flex items-center gap-5 overflow-x-auto">
 			<button
-				onclick={() => applyFilter({ status: status.value })}
-				class="px-3 py-1.5 border rounded-xs text-xs font-mono uppercase tracking-wider transition-colors cursor-pointer {statusFilter === status.value ? 'bg-[#ccf600]/25 border-slate-900 text-slate-950 font-bold dark:bg-[#d4ff32]/10 dark:border-[#d4ff32]/40 dark:text-[#d4ff32]' : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100 dark:bg-[#181c26] dark:border-[#252b3b] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
+				type="button"
+				onclick={() => applyFilter({ status: '' })}
+				aria-pressed={statusFilter === ''}
+				class="relative py-3 text-sm font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {statusFilter === ''
+					? 'text-[var(--color-fg)]'
+					: 'text-[var(--color-fg-secondary)] hover:text-[var(--color-fg)]'}"
 			>
-				{status.label} ({statusCounts[status.value] ?? 0})
+				<span>All</span>
+				<span class="font-mono text-xs text-[var(--color-fg-muted)] tabular-nums">{allCount}</span>
+				{#if statusFilter === ''}
+					<span class="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--color-accent)]"></span>
+				{/if}
 			</button>
-		{/each}
-	</div>
 
-	<!-- Type filter + search -->
-	<div class="flex flex-col sm:flex-row gap-3 sm:items-center">
-		<select
-			value={typeFilter}
-			onchange={(e) => applyFilter({ type: e.currentTarget.value })}
-			class="bg-white dark:bg-[#0a0b0e] border border-slate-300 dark:border-[#252b3b] rounded-xs px-2.5 py-2 text-xs font-mono text-slate-900 dark:text-[#f1f5f9] focus:outline-none focus:border-slate-600 dark:focus:border-[#d4ff32] cursor-pointer"
-		>
-			<option value="">All types</option>
-			{#each ISSUE_TYPES as type (type.value)}
-				<option value={type.value}>{type.label}</option>
+			{#each ISSUE_STATUSES as status (status.value)}
+				<button
+					type="button"
+					onclick={() => applyFilter({ status: status.value })}
+					aria-pressed={statusFilter === status.value}
+					class="relative py-3 text-sm font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer {statusFilter === status.value
+						? 'text-[var(--color-fg)]'
+						: 'text-[var(--color-fg-secondary)] hover:text-[var(--color-fg)]'}"
+				>
+					<span>{status.label}</span>
+					<span class="font-mono text-xs text-[var(--color-fg-muted)] tabular-nums">
+						{statusCounts[status.value] ?? 0}
+					</span>
+					{#if statusFilter === status.value}
+						<span class="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--color-accent)]"></span>
+					{/if}
+				</button>
 			{/each}
-		</select>
+		</div>
 
-		<form onsubmit={applySearch} class="flex items-center gap-2 flex-1">
+		<!-- Type filter & search -->
+		<form
+			onsubmit={applySearch}
+			class="px-5 py-3 border-b border-[var(--color-border)] bg-[var(--color-canvas)]/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+		>
 			<div class="relative flex-1">
-				<Search size={14} class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-[#64748b]" />
+				<Search
+					size={15}
+					strokeWidth={1.5}
+					class="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-fg-muted)] pointer-events-none"
+				/>
 				<input
 					type="search"
 					bind:value={search}
-					placeholder="Search title and description..."
-					class="w-full pl-8 pr-3 py-2 bg-white dark:bg-[#0a0b0e] border border-slate-300 dark:border-[#252b3b] focus:border-slate-600 dark:focus:border-[#d4ff32] text-slate-950 dark:text-[#f1f5f9] text-xs font-mono rounded-xs focus:outline-none"
+					placeholder="Search issues"
+					class="w-full h-9 pl-9 pr-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-[var(--color-fg)] placeholder:text-[var(--color-fg-muted)] focus:outline-none focus:border-[var(--color-accent)]"
 				/>
 			</div>
-			<button
-				type="submit"
-				class="px-3.5 py-2 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 text-slate-700 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-[#181c26] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9] text-xs font-mono uppercase tracking-wider rounded-xs transition-colors cursor-pointer"
-			>
-				Search
-			</button>
-		</form>
-	</div>
 
-	<!-- Queue Table -->
-	<div class="border border-slate-300 dark:border-[#252b3b] bg-white dark:bg-[#12151d] rounded-xs overflow-hidden font-mono text-xs sm:text-sm shadow-xs dark:shadow-none">
-		<div class="overflow-x-auto">
+			<div class="flex items-center gap-2">
+				<select
+					value={typeFilter}
+					onchange={(e) => applyFilter({ type: e.currentTarget.value })}
+					aria-label="Filter by issue type"
+					class="h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-[var(--color-fg)] focus:outline-none focus:border-[var(--color-accent)] cursor-pointer"
+				>
+					<option value="">All types</option>
+					{#each ISSUE_TYPES as type (type.value)}
+						<option value={type.value}>{type.label}</option>
+					{/each}
+				</select>
+
+				<button
+					type="submit"
+					class="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] transition-colors duration-150 cursor-pointer shrink-0"
+				>
+					Search
+				</button>
+			</div>
+		</form>
+
+		<!-- Queue table -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="table-region" tabindex="0" role="region" aria-label="Issue queue">
 			<table class="w-full text-left border-collapse">
 				<thead>
-					<tr class="bg-slate-50 dark:bg-[#151922]/50 border-b border-slate-300 dark:border-[#252b3b] text-xs uppercase text-slate-600 dark:text-[#94a3b8]">
-						<th class="py-2.5 px-4 font-medium">#</th>
+					<tr class="border-b border-[var(--color-border)] bg-[var(--color-canvas)]/40 text-xs text-[var(--color-fg-muted)]">
+						<th class="py-2.5 px-5 font-medium w-16">#</th>
 						<th class="py-2.5 px-4 font-medium">Title</th>
-						<th class="py-2.5 px-4 font-medium">Type</th>
-						<th class="py-2.5 px-4 font-medium">Reporter</th>
-						<th class="py-2.5 px-4 font-medium">Status</th>
-						<th class="py-2.5 px-4 font-medium">Thread</th>
-						<th class="py-2.5 px-4 font-medium">Filed</th>
+						<th class="py-2.5 px-4 font-medium whitespace-nowrap">Type</th>
+						<th class="py-2.5 px-4 font-medium whitespace-nowrap">Reporter</th>
+						<th class="py-2.5 px-4 font-medium whitespace-nowrap">Status</th>
+						<th class="py-2.5 px-4 font-medium whitespace-nowrap">Thread</th>
+						<th class="py-2.5 px-5 font-medium text-right whitespace-nowrap">Filed</th>
 					</tr>
 				</thead>
-				<tbody class="divide-y divide-slate-200 dark:divide-[#252b3b]/60">
+				<tbody class="divide-y divide-[var(--color-border)] text-sm">
 					{#if isLoading && issues.length === 0}
 						<tr>
-							<td colspan="7" class="py-10 text-center text-slate-500 dark:text-[#64748b]">
-								<RefreshCw size={18} class="animate-spin text-emerald-600 dark:text-[#d4ff32] mx-auto mb-2" />
-								Loading issue queue...
+							<td colspan="7" class="py-12 text-center text-sm text-[var(--color-fg-muted)]">
+								Loading issues…
 							</td>
 						</tr>
 					{:else if issues.length === 0}
 						<tr>
-							<td colspan="7" class="py-10 text-center text-slate-500 dark:text-[#64748b]">
-								No issues match this filter. Reports arrive from the bot's /issues command.
+							<td colspan="7" class="py-12 text-center text-sm text-[var(--color-fg-muted)]">
+								No issues match this filter
 							</td>
 						</tr>
 					{:else}
 						{#each issues as issue (issue.id)}
-							<tr class="hover:bg-slate-50 dark:hover:bg-[#181c26]/60 transition-colors cursor-pointer">
-								<td class="py-3 px-4 tabular-nums text-slate-500 dark:text-[#64748b] whitespace-nowrap">
+							<tr class="hover:bg-[var(--color-hover)]/60 transition-colors duration-150">
+								<td class="py-3 px-5 font-mono text-xs text-[var(--color-fg-muted)] tabular-nums whitespace-nowrap">
 									<a href="/issues/{issue.id}" class="block">#{issue.number}</a>
 								</td>
-								<td class="py-3 px-4 max-w-md truncate font-medium text-slate-950 dark:text-[#f1f5f9]">
+								<td class="py-3 px-4 max-w-md font-medium text-[var(--color-fg)]">
 									<a href="/issues/{issue.id}" class="block truncate hover:underline">{issue.title}</a>
 								</td>
-								<td class="py-3 px-4 whitespace-nowrap text-slate-600 dark:text-[#94a3b8]">
+								<td class="py-3 px-4 text-xs text-[var(--color-fg-secondary)] whitespace-nowrap">
 									<a href="/issues/{issue.id}" class="block">{typeLabel(issue.type)}</a>
 								</td>
-								<td class="py-3 px-4 whitespace-nowrap text-slate-600 dark:text-[#94a3b8]">
+								<td class="py-3 px-4 font-mono text-xs text-[var(--color-fg-secondary)] whitespace-nowrap">
 									<a href="/issues/{issue.id}" class="block">{reporterLabel(issue)}</a>
 								</td>
 								<td class="py-3 px-4 whitespace-nowrap">
 									<a href="/issues/{issue.id}" class="block">
-										<Badge variant={statusVariant(issue.status)}>{statusLabel(issue.status)}</Badge>
+										<Badge variant={statusVariant(issue.status)} dot>{statusLabel(issue.status)}</Badge>
 									</a>
 								</td>
-								<td class="py-3 px-4 whitespace-nowrap text-slate-500 dark:text-[#64748b]">
+								<td class="py-3 px-4 text-xs text-[var(--color-fg-muted)] whitespace-nowrap">
 									<a
 										href="/issues/{issue.id}"
-										class="flex items-center gap-1.5"
+										class="inline-flex items-center gap-1.5"
 										title={issue.thread_state === 'closed' ? 'Discussion closed' : undefined}
 									>
 										{#if issue.thread_state === 'closed'}
-											<MessageSquareOff size={13} class="text-slate-400 dark:text-[#64748b]" />
-											<span class="tabular-nums">{issue.comment_count}</span>
+											<MessageSquareOff size={14} strokeWidth={1.5} />
+											<span class="font-mono tabular-nums">{issue.comment_count}</span>
 										{:else if threadStarted(issue.thread_state)}
-											<MessageSquare size={13} class="text-sky-600 dark:text-[#06b6d4]" />
-											<span class="tabular-nums">{issue.comment_count}</span>
+											<MessageSquare size={14} strokeWidth={1.5} class="text-[var(--color-info)]" />
+											<span class="font-mono tabular-nums text-[var(--color-fg-secondary)]">
+												{issue.comment_count}
+											</span>
 										{:else}
-											<span class="text-slate-400 dark:text-[#475569]">—</span>
+											<span>—</span>
 										{/if}
 									</a>
 								</td>
-								<td class="py-3 px-4 whitespace-nowrap text-slate-500 dark:text-[#64748b]">
+								<td class="py-3 px-5 font-mono text-xs text-right text-[var(--color-fg-muted)] tabular-nums whitespace-nowrap">
 									<a href="/issues/{issue.id}" class="block">{formatIssueDate(issue.created_at)}</a>
 								</td>
 							</tr>
@@ -264,26 +283,28 @@
 		</div>
 
 		{#if total > PAGE_SIZE}
-			<div class="px-4 py-3 border-t border-slate-300 dark:border-[#252b3b] bg-slate-50 dark:bg-[#151922] flex items-center justify-between text-xs text-slate-600 dark:text-[#94a3b8]">
+			<div class="border-t border-[var(--color-border)] px-5 py-3 flex items-center justify-between text-xs text-[var(--color-fg-secondary)]">
 				<span class="tabular-nums">
 					{offset + 1}–{Math.min(offset + PAGE_SIZE, total)} of {total}
 				</span>
-				<div class="flex items-center gap-2">
+				<div class="flex items-center gap-1.5">
 					<button
+						type="button"
+						aria-label="Previous page"
 						onclick={() => changePage(-1)}
 						disabled={offset === 0}
-						class="p-1.5 border border-slate-300 dark:border-[#252b3b] bg-white dark:bg-[#0a0b0e] rounded-xs disabled:opacity-40 enabled:cursor-pointer enabled:hover:bg-slate-100 dark:enabled:hover:bg-[#181c26] transition-colors"
-						title="Previous page"
+						class="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 cursor-pointer"
 					>
-						<ChevronLeft size={14} />
+						<ChevronLeft size={15} strokeWidth={1.5} />
 					</button>
 					<button
+						type="button"
+						aria-label="Next page"
 						onclick={() => changePage(1)}
 						disabled={offset + PAGE_SIZE >= total}
-						class="p-1.5 border border-slate-300 dark:border-[#252b3b] bg-white dark:bg-[#0a0b0e] rounded-xs disabled:opacity-40 enabled:cursor-pointer enabled:hover:bg-slate-100 dark:enabled:hover:bg-[#181c26] transition-colors"
-						title="Next page"
+						class="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 cursor-pointer"
 					>
-						<ChevronRight size={14} />
+						<ChevronRight size={15} strokeWidth={1.5} />
 					</button>
 				</div>
 			</div>

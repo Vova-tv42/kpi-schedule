@@ -81,7 +81,7 @@ func TestBotWebhookAuthentication(t *testing.T) {
 func TestInstallAndOnboardingScreens(t *testing.T) {
 	// 1. Check formatInstallScreen content (method choice)
 	installText := formatInstallScreen()
-	if !strings.Contains(installText, "Як підключити розклад") {
+	if !strings.Contains(installText, "Підключити розклад") {
 		t.Errorf("formatInstallScreen missing title: %s", installText)
 	}
 	if !strings.Contains(installText, "Браузерне розширення") {
@@ -200,10 +200,10 @@ func TestInstallAndOnboardingScreens(t *testing.T) {
 	textFresh := formatStartScreen(linkStateFresh)
 	textStale := formatStartScreen(linkStateStale)
 
-	if !strings.Contains(textNone, "персональний розклад КПІ") {
+	if !strings.Contains(textNone, "Розклад КПІ") {
 		t.Errorf("textNone missing header: %s", textNone)
 	}
-	if !strings.Contains(textFresh, "Твій розклад уже синхронізовано") {
+	if !strings.Contains(textFresh, "Розклад синхронізовано") {
 		t.Errorf("textFresh missing synced note: %s", textFresh)
 	}
 	if !strings.Contains(textStale, "Розклад застарів") {
@@ -329,16 +329,16 @@ func TestCommandScopesAndDescriptions(t *testing.T) {
 		privMap[c.Command] = c.Description
 	}
 
-	if privMap["today"] != "Показати розклад на сьогодні" {
+	if privMap["today"] != "Розклад на сьогодні" {
 		t.Errorf("unexpected private today desc: %q", privMap["today"])
 	}
-	if privMap["tomorrow"] != "Показати розклад на завтра" {
+	if privMap["tomorrow"] != "Розклад на завтра" {
 		t.Errorf("unexpected private tomorrow desc: %q", privMap["tomorrow"])
 	}
-	if privMap["week"] != "Показати розклад на тиждень" {
+	if privMap["week"] != "Розклад на тиждень" {
 		t.Errorf("unexpected private week desc: %q", privMap["week"])
 	}
-	if privMap["install"] != "Інструкція та підключення розкладу" {
+	if privMap["install"] != "Підключити розклад" {
 		t.Errorf("unexpected private install desc: %q", privMap["install"])
 	}
 	if _, ok := privMap["me_today"]; ok {
@@ -352,14 +352,14 @@ func TestCommandScopesAndDescriptions(t *testing.T) {
 	}
 
 	expectedGrp := map[string]string{
-		"today":          "Показати розклад групи на сьогодні",
-		"tomorrow":       "Показати розклад групи на завтра",
-		"week":           "Показати розклад групи на тиждень",
-		"me_today":       "Показати персональний розклад на сьогодні",
-		"me_tomorrow":    "Показати персональний розклад на завтра",
-		"me_week":        "Показати персональний розклад на тиждень",
-		"group_url_sync": "Синхронізувати посилання з розкладу групи",
-		"ping":           "Покликати учасників групи",
+		"today":          "Розклад групи на сьогодні",
+		"tomorrow":       "Розклад групи на завтра",
+		"week":           "Розклад групи на тиждень",
+		"me_today":       "Мій розклад на сьогодні",
+		"me_tomorrow":    "Мій розклад на завтра",
+		"me_week":        "Мій розклад на тиждень",
+		"group_url_sync": "Синхронізувати посилання групи",
+		"ping":           "Покликати учасників",
 	}
 
 	if len(grpMap) != len(expectedGrp) {
@@ -388,10 +388,10 @@ func TestCommandScopesAndDescriptions(t *testing.T) {
 		adminMap[c.Command] = c.Description
 	}
 
-	if adminMap["group"] != "Керування академічною групою" {
+	if adminMap["group"] != "Налаштувати групу" {
 		t.Errorf("expected admin command 'group' to be present, got %q", adminMap["group"])
 	}
-	if adminMap["ping"] != "Покликати учасників (/ping set для налаштування)" {
+	if adminMap["ping"] != "Покликати учасників (/ping set)" {
 		t.Errorf("expected admin command 'ping' to be present, got %q", adminMap["ping"])
 	}
 	for cmd, desc := range expectedGrp {

@@ -21,14 +21,14 @@ func TestGroupSyncRenderingAndKeyboard(t *testing.T) {
 
 	// 1. Confirmation text
 	confirmText := formatGroupSyncConfirm(callerName, groupName)
-	if !strings.Contains(confirmText, "Синхронізація посилань з групою ІП-21") {
+	if !strings.Contains(confirmText, "Синхронізація · ІП-21") {
 		t.Errorf("expected group name in title, got:\n%s", confirmText)
 	}
 	if !strings.Contains(confirmText, "Олександр Коваленко") {
 		t.Errorf("expected caller name in text, got:\n%s", confirmText)
 	}
-	if !strings.Contains(confirmText, "перезапише") || !strings.Contains(confirmText, "посилання") {
-		t.Errorf("expected notice about overriding URLs, got:\n%s", confirmText)
+	if !strings.Contains(confirmText, "оновити посилання") {
+		t.Errorf("expected notice about updating URLs, got:\n%s", confirmText)
 	}
 	if !strings.Contains(confirmText, "спільних занять") {
 		t.Errorf("expected notice about identical/shared lessons, got:\n%s", confirmText)
@@ -59,7 +59,7 @@ func TestGroupSyncRenderingAndKeyboard(t *testing.T) {
 
 	// 3. Success messages
 	successWithCount := formatGroupSyncSuccess(callerName, groupName, 3)
-	if !strings.Contains(successWithCount, "успішно синхронізовано з налаштуваннями групи <b>ІП-21</b>") {
+	if !strings.Contains(successWithCount, "оновлено посилань з <b>ІП-21</b>: 3") {
 		t.Errorf("expected success notice with group name, got:\n%s", successWithCount)
 	}
 	if !strings.Contains(successWithCount, "3") {

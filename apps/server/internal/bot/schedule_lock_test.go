@@ -216,17 +216,20 @@ func TestLockedScheduleButtonsLeaveMessageUntouched(t *testing.T) {
 
 func TestUserSettingsScreenShowsScheduleLock(t *testing.T) {
 	off := model.User{NotificationsEnabled: true}
-	if text := formatUserSettings(off); !strings.Contains(text, "Захист персонального розкладу:</b> 🔓 Вимкнено") {
+	if text := formatUserSettings(off); !strings.Contains(text, "Захист у групах</b> — вимкнено") {
 		t.Errorf("expected lock shown as off, got:\n%s", text)
 	}
 	kb := userSettingsKeyboard(off)
 	if len(kb.InlineKeyboard) != 4 {
-		t.Fatalf("expected notify, lock, pause and back rows, got %d rows", len(kb.InlineKeyboard))
+		t.Fatalf("expected notify, lock, paired links/pause and back rows, got %d rows", len(kb.InlineKeyboard))
 	}
-	if btn := kb.InlineKeyboard[1][0]; btn.CallbackData != "settings:toggle_lock" || btn.Text != "🔓 Захист розкладу: Вимкнено" {
+	if btn := kb.InlineKeyboard[1][0]; btn.CallbackData != "settings:toggle_lock" || btn.Text != "🔓 Захист у групах · Вимкнено" {
 		t.Errorf("unexpected lock button %+v", btn)
 	}
-	if btn := kb.InlineKeyboard[2][0]; btn.CallbackData != "settings:holidays" || btn.Text != "Пауза на канікули" {
+	if btn := kb.InlineKeyboard[2][0]; btn.CallbackData != "settings:urls" || btn.Text != "🔗 Посилання" {
+		t.Errorf("unexpected urls button %+v", btn)
+	}
+	if btn := kb.InlineKeyboard[2][1]; btn.CallbackData != "settings:holidays" || btn.Text != "🏖 Пауза" {
 		t.Errorf("unexpected pause button %+v", btn)
 	}
 	if btn := kb.InlineKeyboard[3][0]; btn.CallbackData != menuCallbackData("back") {
@@ -234,10 +237,63 @@ func TestUserSettingsScreenShowsScheduleLock(t *testing.T) {
 	}
 
 	on := model.User{ScheduleLocked: true}
-	if text := formatUserSettings(on); !strings.Contains(text, "Захист персонального розкладу:</b> 🔒 Увімкнено") {
+	if text := formatUserSettings(on); !strings.Contains(text, "Захист у групах</b> — увімкнено") {
 		t.Errorf("expected lock shown as on, got:\n%s", text)
 	}
-	if btn := userSettingsKeyboard(on).InlineKeyboard[1][0]; btn.Text != "🔒 Захист розкладу: Увімкнено" {
+	if btn := userSettingsKeyboard(on).InlineKeyboard[1][0]; btn.Text != "🔒 Захист у групах · Увімкнено" {
 		t.Errorf("unexpected lock button text %q", btn.Text)
+	}
+}
+
+func TestSettingsURLsCallback(t *testing.T) {
+	ctx := context.Background()
+	b, db, _ := setupTestBot(t)
+
+	// 1. Unlinked user -> alert
+	tgUnlinked, clientUnlinked := newRecordingTGBot(t)
+	cqUnlinked := &gotgbot.CallbackQuery{
+		Id:   "cq-unlinked",
+		From: gotgbot.User{Id: 99001, FirstName: "New"},
+		Data: "settings:urls",
+		Message: &gotgbot.Message{
+			MessageId: 10,
+			Chat:      gotgbot.Chat{Id: 99001, Type: "private"},
+		},
+	}
+	if err := b.onSettings(tgUnlinked, &ext.Context{Update: &gotgbot.Update{CallbackQuery: cqUnlinked}}); err != nil {
+		t.Fatalf("settings:urls unlinked error: %v", err)
+	}
+	if len(clientUnlinked.calls) != 1 || clientUnlinked.calls[0].method != "answerCallbackQuery" || clientUnlinked.calls[0].params["show_alert"] != true {
+		t.Fatalf("expected alert for unlinked user, got %+v", clientUnlinked.calls)
+	}
+
+	// 2. Linked user -> edits message to URLs menu
+	if _, err := db.UpsertUser(ctx, 99002, nil, nil); err != nil {
+		t.Fatalf("upsert user: %v", err)
+	}
+	tgLinked, clientLinked := newRecordingTGBot(t)
+	cqLinked := &gotgbot.CallbackQuery{
+		Id:   "cq-linked",
+		From: gotgbot.User{Id: 99002, FirstName: "Student"},
+		Data: "settings:urls",
+		Message: &gotgbot.Message{
+			MessageId: 11,
+			Chat:      gotgbot.Chat{Id: 99002, Type: "private"},
+		},
+	}
+	if err := b.onSettings(tgLinked, &ext.Context{Update: &gotgbot.Update{CallbackQuery: cqLinked}}); err != nil {
+		t.Fatalf("settings:urls linked error: %v", err)
+	}
+	edited := false
+	for _, call := range clientLinked.calls {
+		if call.method == "editMessageText" {
+			edited = true
+			if text, _ := call.params["text"].(string); !strings.Contains(text, "Посилання на заняття") {
+				t.Errorf("expected URLs menu text, got: %q", text)
+			}
+		}
+	}
+	if !edited {
+		t.Fatalf("expected editMessageText call for linked user, got %+v", clientLinked.calls)
 	}
 }

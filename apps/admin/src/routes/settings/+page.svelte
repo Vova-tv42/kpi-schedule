@@ -1,40 +1,73 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { Settings, Save, Trash2, Clock, CheckCircle, ExternalLink, RefreshCw } from 'lucide-svelte';
+	import Modal from '$lib/components/Modal.svelte';
+	import Badge from '$lib/components/Badge.svelte';
+	import { RefreshCw, UserPlus, Trash2, Check } from 'lucide-svelte';
+
+	interface AdminUser {
+		id: string;
+		email: string;
+		role: 'read-only' | 'read-write';
+		created_at: string;
+		created_by: string;
+	}
 
 	const user = $derived(page.data.user);
+	const isReadOnly = $derived(user?.role === 'read-only');
+	const isSuperadmin = $derived(!!user?.isSuperadmin);
 
+	const RETENTION_PRESETS = [
+		{ label: '24h', hours: 24 },
+		{ label: '72h', hours: 72 },
+		{ label: '7d', hours: 168 },
+		{ label: '14d', hours: 336 },
+		{ label: '30d', hours: 720 }
+	];
+
+	// Retention & cleanup state
 	let retentionHours = $state<number>(72);
-	let isLoading = $state<boolean>(true);
 	let isSaving = $state<boolean>(false);
 	let isCleaning = $state<boolean>(false);
+	let saveMessage = $state<string | null>(null);
+	let cleanupMessage = $state<string | null>(null);
+	let settingsError = $state<string | null>(null);
 
-	let saveSuccess = $state<string | null>(null);
-	let cleanupSuccess = $state<string | null>(null);
-	let error = $state<string | null>(null);
+	// Admin access state (superadmin only)
+	let superadminEmail = $state<string>('');
+	let admins = $state<AdminUser[]>([]);
+	let adminsLoading = $state<boolean>(false);
+	let adminsError = $state<string | null>(null);
+
+	// Add admin modal
+	let addModalOpen = $state<boolean>(false);
+	let newEmail = $state<string>('');
+	let newRole = $state<'read-only' | 'read-write'>('read-only');
+	let isAdding = $state<boolean>(false);
+	let addError = $state<string | null>(null);
+
+	// Revoke admin modal
+	let revokeTarget = $state<AdminUser | null>(null);
+	let isRevoking = $state<boolean>(false);
 
 	async function loadSettings() {
-		isLoading = true;
-		error = null;
+		settingsError = null;
 		try {
 			const res = await fetch('/api/settings');
 			if (res.ok) {
 				const data = await res.json();
 				retentionHours = data.retention_hours || 72;
 			}
-		} catch (err: any) {
-			error = err?.message || 'Failed to load settings';
-		} finally {
-			isLoading = false;
+		} catch (err: unknown) {
+			settingsError = err instanceof Error ? err.message : 'Failed to load settings';
 		}
 	}
 
 	async function handleSaveSettings() {
-		if (user?.role === 'read-only') return;
+		if (isReadOnly) return;
 		isSaving = true;
-		saveSuccess = null;
-		error = null;
+		saveMessage = null;
+		settingsError = null;
 
 		try {
 			const res = await fetch('/api/settings', {
@@ -44,152 +77,486 @@
 			});
 
 			if (res.ok) {
-				saveSuccess = `Retention period updated to ${retentionHours} hours.`;
+				saveMessage = `Saved (${retentionHours}h)`;
 			} else {
 				const data = await res.json().catch(() => null);
-				error = data?.error || 'Failed to update retention policy';
+				settingsError = data?.error || 'Failed to save retention';
 			}
-		} catch (err: any) {
-			error = err?.message || 'Network error';
+		} catch (err: unknown) {
+			settingsError = err instanceof Error ? err.message : 'Network error';
 		} finally {
 			isSaving = false;
 		}
 	}
 
 	async function handleTriggerCleanup() {
+		if (isReadOnly) return;
 		isCleaning = true;
-		cleanupSuccess = null;
-		error = null;
+		cleanupMessage = null;
+		settingsError = null;
 
 		try {
-			const res = await fetch('/api/cron/cleanup', {
-				method: 'POST'
-			});
-
-			const data = await res.json();
+			const res = await fetch('/api/cron/cleanup', { method: 'POST' });
+			const data = await res.json().catch(() => null);
 			if (res.ok) {
-				cleanupSuccess = `Cleanup complete: Purged ${data.deleted_count} action records older than ${data.retention_hours} hours.`;
+				cleanupMessage = `Deleted ${data?.deleted_count ?? 0} expired records`;
 			} else {
-				error = data?.error || 'Failed to run cleanup';
+				settingsError = data?.error || 'Failed to run cleanup';
 			}
-		} catch (err: any) {
-			error = err?.message || 'Network error';
+		} catch (err: unknown) {
+			settingsError = err instanceof Error ? err.message : 'Network error';
 		} finally {
 			isCleaning = false;
 		}
 	}
 
+	async function loadAdmins() {
+		if (!isSuperadmin) return;
+		adminsLoading = true;
+		adminsError = null;
+		try {
+			const res = await fetch('/api/admins');
+			if (res.ok) {
+				const data = await res.json();
+				superadminEmail = data.superadmin || '';
+				admins = data.admins || [];
+			} else {
+				const err = await res.json().catch(() => null);
+				adminsError = err?.error || `HTTP ${res.status}`;
+			}
+		} catch (err: unknown) {
+			adminsError = err instanceof Error ? err.message : 'Failed to load admins';
+		} finally {
+			adminsLoading = false;
+		}
+	}
+
+	async function handleAddAdmin() {
+		const trimmed = newEmail.trim().toLowerCase();
+		if (!trimmed || !trimmed.includes('@')) {
+			addError = 'Enter a valid email address';
+			return;
+		}
+
+		isAdding = true;
+		addError = null;
+		try {
+			const res = await fetch('/api/admins', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ email: trimmed, role: newRole })
+			});
+
+			const data = await res.json().catch(() => null);
+			if (res.ok) {
+				newEmail = '';
+				newRole = 'read-only';
+				addModalOpen = false;
+				await loadAdmins();
+			} else {
+				addError = data?.error || 'Failed to add admin';
+			}
+		} catch (err: unknown) {
+			addError = err instanceof Error ? err.message : 'Network error';
+		} finally {
+			isAdding = false;
+		}
+	}
+
+	async function handleRoleChange(id: string, role: 'read-only' | 'read-write') {
+		try {
+			const res = await fetch('/api/admins', {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ id, role })
+			});
+			if (res.ok) {
+				await loadAdmins();
+			}
+		} catch {
+			// Keep previous role display
+		}
+	}
+
+	async function confirmRevokeAdmin() {
+		if (!revokeTarget) return;
+		isRevoking = true;
+		try {
+			const res = await fetch(`/api/admins?id=${encodeURIComponent(revokeTarget.id)}`, {
+				method: 'DELETE'
+			});
+			if (res.ok) {
+				revokeTarget = null;
+				await loadAdmins();
+			}
+		} finally {
+			isRevoking = false;
+		}
+	}
+
+	function formatDate(iso: string) {
+		try {
+			return new Date(iso).toLocaleDateString([], {
+				year: 'numeric',
+				month: 'short',
+				day: 'numeric'
+			});
+		} catch {
+			return iso;
+		}
+	}
+
 	onMount(() => {
 		loadSettings();
+		if (isSuperadmin) {
+			loadAdmins();
+		}
 	});
 </script>
 
 <svelte:head>
-	<title>KPI Schedule | System Settings</title>
+	<title>Settings · KPI Schedule Admin</title>
 </svelte:head>
 
-<div class="space-y-6">
-	<!-- Title Bar -->
-	<div class="border-b border-slate-300 dark:border-[#252b3b] pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-		<div>
-			<div class="flex items-center gap-2 mb-1">
-				<Settings size={22} class="text-emerald-600 dark:text-[#d4ff32]" />
-				<h1 class="font-display font-extrabold text-2xl sm:text-3xl text-slate-950 dark:text-[#f1f5f9] tracking-tight">
-					SYSTEM & RETENTION SETTINGS
-				</h1>
-			</div>
-		</div>
-	</div>
+<div class="max-w-4xl space-y-8 page-enter">
+	<h1 class="text-2xl font-medium text-[var(--color-fg)] tracking-[-0.015em]">Settings</h1>
 
-	<!-- Alerts -->
-	{#if saveSuccess}
-		<div class="p-3.5 border border-emerald-300 bg-emerald-100 text-emerald-900 dark:border-[#10b981]/40 dark:bg-[#10b981]/10 dark:text-[#a7f3d0] text-xs font-mono rounded-xs flex items-center gap-2">
-			<CheckCircle size={15} class="text-emerald-600 dark:text-[#10b981]" />
-			<span>{saveSuccess}</span>
-		</div>
-	{/if}
-
-	{#if cleanupSuccess}
-		<div class="p-3.5 border border-sky-300 bg-sky-100 text-sky-900 dark:border-[#06b6d4]/40 dark:bg-[#06b6d4]/10 dark:text-[#a5f3fc] text-xs font-mono rounded-xs flex items-center gap-2">
-			<CheckCircle size={15} class="text-sky-600 dark:text-[#06b6d4]" />
-			<span>{cleanupSuccess}</span>
-		</div>
-	{/if}
-
-	{#if error}
-		<div class="p-3.5 border border-red-300 bg-red-100 text-red-900 dark:border-[#ef4444]/40 dark:bg-[#ef4444]/10 dark:text-[#fca5a5] text-xs font-mono rounded-xs">
-			<div class="font-bold uppercase mb-0.5">[Settings Error]</div>
-			<div>{error}</div>
-		</div>
-	{/if}
-
-	<!-- Retention Policy Card -->
-	<div class="border border-slate-300 dark:border-[#252b3b] bg-white dark:bg-[#12151d] p-5 rounded-xs space-y-4 font-mono text-xs sm:text-sm shadow-xs dark:shadow-none">
-		<div class="flex items-center gap-2">
-			<Clock size={16} class="text-emerald-600 dark:text-[#d4ff32]" />
-			<h2 class="text-sm sm:text-base font-bold text-slate-950 dark:text-[#f1f5f9] font-display">
-				Action Telemetry Retention Policy
-			</h2>
-		</div>
-
-		<p class="text-slate-600 dark:text-[#94a3b8] leading-relaxed max-w-2xl text-xs sm:text-sm">
-			Action records (Bot commands, extension syncs, cron alert logs) are stored in DB.
-			Actions older than this threshold will be pruned by scheduled cleanup jobs.
-		</p>
-
-		<div class="flex flex-col sm:flex-row sm:items-end gap-3 max-w-md pt-2">
-			<div class="space-y-1.5 flex-1">
-				<label for="retention-hours" class="text-xs uppercase tracking-wider text-slate-500 dark:text-[#64748b] block">
-					Retention Window (Hours)
-				</label>
-				<input
-					id="retention-hours"
-					type="number"
-					min="1"
-					max="720"
-					bind:value={retentionHours}
-					disabled={user?.role === 'read-only'}
-					class="w-full px-3 py-2 bg-slate-50 dark:bg-[#0a0b0e] border border-slate-300 dark:border-[#252b3b] focus:border-slate-600 dark:focus:border-[#d4ff32] text-xs sm:text-sm font-mono text-slate-950 dark:text-[#f1f5f9] rounded-xs focus:outline-none"
-				/>
+	<!-- Section 1: Telemetry retention & cleanup -->
+	<section class="rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)] overflow-hidden">
+		<div class="p-6 space-y-4">
+			<div class="space-y-1">
+				<h2 class="text-base font-medium text-[var(--color-fg)]">Telemetry retention</h2>
+				<p class="text-sm text-[var(--color-fg-secondary)]">
+					Events older than this window are pruned automatically.
+				</p>
 			</div>
 
-			{#if user?.role !== 'read-only'}
-				<button
-					onclick={handleSaveSettings}
-					disabled={isSaving}
-					class="flex items-center justify-center gap-2 py-2 px-5 border border-black dark:border-[#d4ff32]/50 bg-[#ccf600] hover:bg-[#bde800] dark:bg-[#d4ff32] dark:hover:bg-[#e2f952] text-black font-mono text-xs sm:text-sm font-bold uppercase tracking-wider rounded-xs transition-all shadow-[2px_2px_0px_#090d16] dark:shadow-[0_0_15px_rgba(212,255,50,0.2)] disabled:opacity-50 cursor-pointer"
-				>
-					<Save size={14} />
-					<span>{isSaving ? 'Saving...' : 'Save Policy'}</span>
-				</button>
+			{#if settingsError}
+				<div class="px-3.5 py-2.5 rounded-lg bg-[var(--color-negative-soft)] text-xs text-[var(--color-negative)]">
+					{settingsError}
+				</div>
 			{/if}
+
+			<div class="flex flex-wrap items-center gap-1.5">
+				{#each RETENTION_PRESETS as preset (preset.hours)}
+					<button
+						type="button"
+						disabled={isReadOnly}
+						onclick={() => {
+							retentionHours = preset.hours;
+							saveMessage = null;
+						}}
+						class="h-8 px-3 rounded-lg border text-xs font-mono font-medium transition-colors duration-150 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed {retentionHours === preset.hours
+							? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-[var(--color-accent)]'
+							: 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]'}"
+					>
+						{preset.label}
+					</button>
+				{/each}
+			</div>
+
+			<div class="flex flex-wrap items-end gap-3 pt-1">
+				<div class="space-y-1.5">
+					<label for="retention-hours" class="block text-xs text-[var(--color-fg-secondary)]">
+						Hours
+					</label>
+					<input
+						id="retention-hours"
+						type="number"
+						min="1"
+						max="720"
+						bind:value={retentionHours}
+						disabled={isReadOnly}
+						class="w-32 h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-canvas)] font-mono text-sm text-[var(--color-fg)] tabular-nums focus:outline-none focus:border-[var(--color-accent)] disabled:opacity-50"
+					/>
+				</div>
+
+				{#if !isReadOnly}
+					<button
+						type="button"
+						onclick={handleSaveSettings}
+						disabled={isSaving}
+						class="h-9 px-4 rounded-lg bg-[var(--color-btn-primary)] hover:bg-[var(--color-btn-primary-hover)] text-sm font-medium text-[var(--color-btn-primary-fg)] transition-colors duration-150 cursor-pointer disabled:opacity-50 active:scale-[0.98]"
+					>
+						{isSaving ? 'Saving…' : 'Save'}
+					</button>
+				{/if}
+
+				{#if saveMessage}
+					<span class="text-xs text-[var(--color-positive)] inline-flex items-center gap-1 h-9">
+						<Check size={14} strokeWidth={1.5} />
+						<span>{saveMessage}</span>
+					</span>
+				{/if}
+			</div>
+
+			<p class="text-xs text-[var(--color-fg-muted)]">Default 72h · Max 720h (30 days)</p>
 		</div>
 
-		<div class="text-[11px] text-slate-500 dark:text-[#64748b]">
-			Default: 72 hours (3 days). 168 hours = 7 days. Maximum capped at 720 hours (30 days).
+		<div class="px-6 py-4 border-t border-[var(--color-border)] bg-[var(--color-canvas)]/40 flex flex-wrap items-center justify-between gap-4">
+			<div>
+				<div class="text-sm font-medium text-[var(--color-fg)]">Prune expired events</div>
+				<div class="text-xs text-[var(--color-fg-muted)] mt-0.5 tabular-nums">
+					{#if cleanupMessage}
+						<span class="text-[var(--color-positive)]">{cleanupMessage}</span>
+					{:else}
+						Removes records older than {retentionHours}h
+					{/if}
+				</div>
+			</div>
+
+			<button
+				type="button"
+				onclick={handleTriggerCleanup}
+				disabled={isCleaning || isReadOnly}
+				class="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] transition-colors duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+			>
+				{isCleaning ? 'Running…' : 'Run cleanup'}
+			</button>
 		</div>
-	</div>
+	</section>
 
-	<!-- Manual Maintenance Execution Card -->
-	<div class="border border-slate-300 dark:border-[#252b3b] bg-white dark:bg-[#12151d] p-5 rounded-xs space-y-4 font-mono text-xs sm:text-sm shadow-xs dark:shadow-none">
-		<div class="flex items-center gap-2">
-			<Trash2 size={16} class="text-amber-500" />
-			<h2 class="text-sm sm:text-base font-bold text-slate-950 dark:text-[#f1f5f9] font-display">
-				Manual Pruning Trigger
-			</h2>
-		</div>
-
-		<p class="text-slate-600 dark:text-[#94a3b8] leading-relaxed max-w-2xl text-xs sm:text-sm">
-			Manually trigger an immediate database cleanup to delete any action records older than {retentionHours} hours.
-		</p>
-
-		<button
-			onclick={handleTriggerCleanup}
-			disabled={isCleaning}
-			class="flex items-center gap-2 py-2 px-4 border border-slate-300 hover:border-amber-400 bg-slate-100 hover:bg-slate-200 text-amber-800 dark:border-[#252b3b] dark:hover:border-amber-500/50 dark:bg-[#181c26] dark:hover:bg-[#252b3b] dark:text-amber-400 font-mono text-xs sm:text-sm font-bold uppercase tracking-wider rounded-xs transition-colors disabled:opacity-50 cursor-pointer shadow-xs dark:shadow-none"
+	<!-- Section 2: Admin access (superadmin only, consolidated from /admins) -->
+	{#if isSuperadmin}
+		<section
+			id="access"
+			class="rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)] overflow-hidden scroll-mt-20"
 		>
-			<RefreshCw size={13} class={isCleaning ? 'animate-spin' : ''} />
-			<span>{isCleaning ? 'Pruning...' : 'Run Cleanup Now'}</span>
-		</button>
-	</div>
+			<div class="px-6 py-5 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-4">
+				<div class="space-y-0.5">
+					<h2 class="text-base font-medium text-[var(--color-fg)]">Admin access</h2>
+					<p class="text-sm text-[var(--color-fg-secondary)]">Google accounts allowed to sign in</p>
+				</div>
+
+				<div class="flex items-center gap-2">
+					<button
+						type="button"
+						onclick={loadAdmins}
+						disabled={adminsLoading}
+						aria-label="Refresh admins"
+						class="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-[var(--color-fg)] transition-colors duration-150 cursor-pointer disabled:opacity-50"
+					>
+						<RefreshCw size={15} strokeWidth={1.5} class={adminsLoading ? 'animate-spin' : ''} />
+					</button>
+
+					<button
+						type="button"
+						onclick={() => {
+							addModalOpen = true;
+							addError = null;
+						}}
+						class="h-9 px-3.5 rounded-lg bg-[var(--color-btn-primary)] hover:bg-[var(--color-btn-primary-hover)] text-sm font-medium text-[var(--color-btn-primary-fg)] inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer active:scale-[0.98]"
+					>
+						<UserPlus size={15} strokeWidth={1.5} />
+						<span>Add admin</span>
+					</button>
+				</div>
+			</div>
+
+			{#if adminsError}
+				<div class="mx-6 mt-4 px-3.5 py-2.5 rounded-lg bg-[var(--color-negative-soft)] text-xs text-[var(--color-negative)]">
+					{adminsError}
+				</div>
+			{/if}
+
+			<!-- Primary superadmin row -->
+			<div class="px-6 py-4 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-3 bg-[var(--color-canvas)]/40">
+				<div class="flex items-center gap-2.5 min-w-0">
+					<span class="font-mono text-sm text-[var(--color-fg)] truncate">
+						{superadminEmail || '—'}
+					</span>
+					<Badge variant="lime">Superadmin</Badge>
+				</div>
+				<span class="text-xs text-[var(--color-fg-muted)]">Configured via env</span>
+			</div>
+
+			<!-- Secondary admins table -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+			<div class="table-region" tabindex="0" role="region" aria-label="Authorized admins">
+				<table class="w-full text-left border-collapse">
+					<thead>
+						<tr class="border-b border-[var(--color-border)] text-xs text-[var(--color-fg-muted)]">
+							<th class="py-2.5 px-6 font-medium">Email</th>
+							<th class="py-2.5 px-4 font-medium whitespace-nowrap">Role</th>
+							<th class="py-2.5 px-4 font-medium whitespace-nowrap">Added</th>
+							<th class="py-2.5 px-4 font-medium whitespace-nowrap hidden sm:table-cell">Added by</th>
+							<th class="py-2.5 px-6 font-medium text-right w-16"></th>
+						</tr>
+					</thead>
+					<tbody class="divide-y divide-[var(--color-border)] text-sm">
+						{#if adminsLoading && admins.length === 0}
+							<tr>
+								<td colspan="5" class="py-10 text-center text-sm text-[var(--color-fg-muted)]">
+									Loading admins…
+								</td>
+							</tr>
+						{:else if admins.length === 0}
+							<tr>
+								<td colspan="5" class="py-10 text-center text-sm text-[var(--color-fg-muted)]">
+									No additional admins added
+								</td>
+							</tr>
+						{:else}
+							{#each admins as admin (admin.id)}
+								<tr class="hover:bg-[var(--color-hover)]/60 transition-colors duration-150">
+									<td class="py-3 px-6 font-mono text-xs text-[var(--color-fg)]">
+										{admin.email}
+									</td>
+									<td class="py-3 px-4 whitespace-nowrap">
+										<select
+											value={admin.role}
+											aria-label="Role for {admin.email}"
+											onchange={(e) =>
+												handleRoleChange(
+													admin.id,
+													e.currentTarget.value as 'read-only' | 'read-write'
+												)}
+											class="h-8 px-2.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-[var(--color-fg)] focus:outline-none focus:border-[var(--color-accent)] cursor-pointer"
+										>
+											<option value="read-only">Read only</option>
+											<option value="read-write">Read & write</option>
+										</select>
+									</td>
+									<td class="py-3 px-4 font-mono text-xs text-[var(--color-fg-secondary)] tabular-nums whitespace-nowrap">
+										{formatDate(admin.created_at)}
+									</td>
+									<td class="py-3 px-4 font-mono text-xs text-[var(--color-fg-muted)] whitespace-nowrap hidden sm:table-cell">
+										{admin.created_by || 'superadmin'}
+									</td>
+									<td class="py-3 px-6 text-right whitespace-nowrap">
+										<button
+											type="button"
+											onclick={() => (revokeTarget = admin)}
+											aria-label="Revoke access for {admin.email}"
+											class="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--color-fg-muted)] hover:text-[var(--color-negative)] hover:bg-[var(--color-negative-soft)] transition-colors duration-150 cursor-pointer"
+										>
+											<Trash2 size={15} strokeWidth={1.5} />
+										</button>
+									</td>
+								</tr>
+							{/each}
+						{/if}
+					</tbody>
+				</table>
+			</div>
+		</section>
+	{/if}
 </div>
+
+<!-- Add Admin Modal -->
+<Modal
+	open={addModalOpen}
+	title="Add admin"
+	size="sm"
+	onClose={() => {
+		addModalOpen = false;
+	}}
+>
+	{#if addError}
+		<div class="mb-4 px-3.5 py-2.5 rounded-lg bg-[var(--color-negative-soft)] text-xs text-[var(--color-negative)]">
+			{addError}
+		</div>
+	{/if}
+
+	<div class="space-y-4">
+		<div class="space-y-1.5">
+			<label for="admin-email" class="block text-xs text-[var(--color-fg-secondary)]">
+				Google email
+			</label>
+			<input
+				id="admin-email"
+				type="email"
+				bind:value={newEmail}
+				placeholder="name@example.com"
+				class="w-full h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-canvas)] text-sm text-[var(--color-fg)] placeholder:text-[var(--color-fg-muted)] focus:outline-none focus:border-[var(--color-accent)]"
+			/>
+		</div>
+
+		<fieldset class="space-y-2">
+			<legend class="text-xs text-[var(--color-fg-secondary)]">Role</legend>
+			<div class="grid grid-cols-2 gap-2.5">
+				<label
+					class="p-3 rounded-lg border cursor-pointer transition-colors duration-150 {newRole === 'read-only'
+						? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)]'
+						: 'border-[var(--color-border)] bg-[var(--color-canvas)] hover:bg-[var(--color-hover)]'}"
+				>
+					<div class="flex items-center gap-2">
+						<input type="radio" bind:group={newRole} value="read-only" />
+						<span class="text-sm font-medium text-[var(--color-fg)]">Read only</span>
+					</div>
+					<p class="text-xs text-[var(--color-fg-muted)] mt-1">View data only</p>
+				</label>
+
+				<label
+					class="p-3 rounded-lg border cursor-pointer transition-colors duration-150 {newRole === 'read-write'
+						? 'border-[var(--color-accent)] bg-[var(--color-accent-soft)]'
+						: 'border-[var(--color-border)] bg-[var(--color-canvas)] hover:bg-[var(--color-hover)]'}"
+				>
+					<div class="flex items-center gap-2">
+						<input type="radio" bind:group={newRole} value="read-write" />
+						<span class="text-sm font-medium text-[var(--color-fg)]">Read & write</span>
+					</div>
+					<p class="text-xs text-[var(--color-fg-muted)] mt-1">Edit rows, SQL & issues</p>
+				</label>
+			</div>
+		</fieldset>
+	</div>
+
+	{#snippet footer()}
+		<button
+			type="button"
+			onclick={() => {
+				addModalOpen = false;
+			}}
+			class="h-9 px-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] transition-colors duration-150 cursor-pointer"
+		>
+			Cancel
+		</button>
+		<button
+			type="button"
+			onclick={handleAddAdmin}
+			disabled={isAdding || !newEmail.trim()}
+			class="h-9 px-4 rounded-lg bg-[var(--color-btn-primary)] hover:bg-[var(--color-btn-primary-hover)] text-sm font-medium text-[var(--color-btn-primary-fg)] transition-colors duration-150 cursor-pointer disabled:opacity-40 active:scale-[0.98]"
+		>
+			{isAdding ? 'Adding…' : 'Authorize'}
+		</button>
+	{/snippet}
+</Modal>
+
+<!-- Revoke Admin Confirmation Modal -->
+<Modal
+	open={revokeTarget !== null}
+	title="Revoke access"
+	size="sm"
+	onClose={() => {
+		revokeTarget = null;
+	}}
+>
+	{#if revokeTarget}
+		<p class="text-sm text-[var(--color-fg-secondary)] leading-relaxed">
+			Remove <span class="font-mono text-[var(--color-fg)]">{revokeTarget.email}</span>? Their active sessions will be invalidated immediately.
+		</p>
+	{/if}
+
+	{#snippet footer()}
+		<!-- svelte-ignore a11y_autofocus -->
+		<button
+			type="button"
+			autofocus
+			onclick={() => {
+				revokeTarget = null;
+			}}
+			class="h-9 px-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] transition-colors duration-150 cursor-pointer"
+		>
+			Cancel
+		</button>
+		<button
+			type="button"
+			onclick={confirmRevokeAdmin}
+			disabled={isRevoking}
+			class="h-9 px-4 rounded-lg bg-[var(--color-negative)] hover:opacity-90 text-sm font-medium text-white transition-opacity cursor-pointer disabled:opacity-50"
+		>
+			{isRevoking ? 'Revoking…' : 'Revoke access'}
+		</button>
+	{/snippet}
+</Modal>

@@ -329,15 +329,10 @@ func (b *Bot) cmdStart(bot *gotgbot.Bot, ctx *ext.Context) error {
 	reqCtx := context.Background()
 
 	if isGroupChat(ctx.EffectiveChat) {
-		welcome := "👋 <b>Вітаю! Я бот розкладу КПІ.</b>\n\n" +
-			"У цьому чаті доступні команди:\n" +
-			"• /today — загальний розклад групи на сьогодні\n" +
-			"• /tomorrow — загальний розклад групи на завтра\n" +
-			"• /week — загальний розклад групи на тиждень\n" +
-			"• /me_today — твій персональний розклад на сьогодні\n" +
-			"• /me_tomorrow — твій персональний розклад на завтра\n" +
-			"• /me_week — твій персональний розклад на тиждень\n\n" +
-			"⚙️ <b>Адміністраторам:</b> надішліть /group, щоб налаштувати академічну групу для цього чату."
+		welcome := "👋 <b>Розклад КПІ</b>\n\n" +
+			"Група: /today · /tomorrow · /week\n" +
+			"Особистий: /me_today · /me_tomorrow · /me_week\n\n" +
+			"Адмінам: /group — налаштувати чат."
 		_, err := bot.SendMessage(ctx.EffectiveChat.Id, welcome, &gotgbot.SendMessageOpts{ParseMode: "HTML"})
 		return err
 	}
@@ -671,10 +666,10 @@ func (b *Bot) cmdGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 			rel, _ := b.db.GetGroupAdminRelation(reqCtx, group.ID, userID)
 			switch rel {
 			case "creator", "accepted":
-				msg := fmt.Sprintf("👥 <b>Налаштування групи</b>\n\nЦей чат прив'язано до: <b>%s</b>.\n\nКерування налаштуваннями здійснюється в особистих повідомленнях з ботом.", html.EscapeString(group.AcademicGroupName))
+				msg := fmt.Sprintf("👥 <b>Група %s</b>\n\nНалаштування відкриваються в особистих.", html.EscapeString(group.AcademicGroupName))
 				kb := gotgbot.InlineKeyboardMarkup{
 					InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
-						{{Text: "⚙️ Відкрити налаштування в особистих", CallbackData: fmt.Sprintf("%sopen_cfg:%s", groupCallbackPrefix, group.ID.String())}},
+						{{Text: "⚙️ Налаштувати", CallbackData: fmt.Sprintf("%sopen_cfg:%s", groupCallbackPrefix, group.ID.String())}},
 					},
 				}
 				_, sendErr := bot.SendMessage(chatID, msg, &gotgbot.SendMessageOpts{
@@ -684,7 +679,7 @@ func (b *Bot) cmdGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 				})
 				return sendErr
 			case "invited":
-				msg := fmt.Sprintf("👥 <b>Налаштування групи</b>\n\nЦей чат прив'язано до: <b>%s</b>.\n\nТебе запрошено до керування цією групою! Ти можеш додати її до списку своїх груп для налаштування.", html.EscapeString(group.AcademicGroupName))
+				msg := fmt.Sprintf("👥 <b>Група %s</b>\n\nТебе запрошено до керування цією групою.", html.EscapeString(group.AcademicGroupName))
 				kb := gotgbot.InlineKeyboardMarkup{
 					InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 						{{Text: "➕ Додати до моїх груп", CallbackData: fmt.Sprintf("%sopen_accept:%s", groupCallbackPrefix, group.ID.String())}},
@@ -697,7 +692,7 @@ func (b *Bot) cmdGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 				})
 				return sendErr
 			default:
-				msg := fmt.Sprintf("👥 <b>Налаштування групи</b>\n\nЦей чат прив'язано до: <b>%s</b>.\n\n⚠️ Тільки творець конфігурації або запрошені ним адміністратори можуть керувати налаштуваннями цієї групи.", html.EscapeString(group.AcademicGroupName))
+				msg := fmt.Sprintf("👥 <b>Група %s</b>\n\n⚠️ Керувати можуть лише творець або запрошені адміни.", html.EscapeString(group.AcademicGroupName))
 				_, sendErr := bot.SendMessage(chatID, msg, &gotgbot.SendMessageOpts{
 					ParseMode:          "HTML",
 					LinkPreviewOptions: &gotgbot.LinkPreviewOptions{IsDisabled: true},
@@ -706,10 +701,10 @@ func (b *Bot) cmdGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 			}
 		}
 
-		msg := "⚙️ <b>Налаштування групи</b>\n\nЦей чат ще не прив'язано до жодної академічної групи КПІ.\n\nНалаштування здійснюються в особистих повідомленнях з ботом, щоб не захаращувати чат."
+		msg := "⚙️ <b>Група не прив'язана</b>\n\nНалаштування відкриваються в особистих."
 		kb := gotgbot.InlineKeyboardMarkup{
 			InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
-				{{Text: "⚙️ Налаштувати в особистих", CallbackData: fmt.Sprintf("%sopen_bind:%d", groupCallbackPrefix, chatID)}},
+				{{Text: "⚙️ Налаштувати", CallbackData: fmt.Sprintf("%sopen_bind:%d", groupCallbackPrefix, chatID)}},
 			},
 		}
 		_, sendErr := bot.SendMessage(chatID, msg, &gotgbot.SendMessageOpts{

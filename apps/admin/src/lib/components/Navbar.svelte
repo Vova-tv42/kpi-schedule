@@ -1,15 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import BrandMark from './BrandMark.svelte';
 	import {
 		LayoutDashboard,
-		Database,
-		TerminalSquare,
 		Activity,
 		Inbox,
-		ShieldAlert,
-		Users,
+		Database,
 		Settings,
-		Lock,
+		LogOut,
 		X
 	} from 'lucide-svelte';
 
@@ -28,168 +26,162 @@
 	const pathname = $derived(page.url.pathname);
 
 	const isOverviewActive = $derived(pathname === '/');
-	const isActionsActive = $derived(pathname === '/actions');
+	const isActionsActive = $derived(pathname.startsWith('/actions'));
 	const isIssuesActive = $derived(pathname.startsWith('/issues'));
-	const isDatabaseActive = $derived(pathname.startsWith('/database') && pathname !== '/database/query');
-	const isQueryActive = $derived(pathname === '/database/query');
-	const isAdminsActive = $derived(pathname === '/admins');
-	const isSettingsActive = $derived(pathname === '/settings');
+	const isDatabaseActive = $derived(pathname.startsWith('/database'));
+	const isSettingsActive = $derived(
+		pathname.startsWith('/settings') || pathname.startsWith('/admins')
+	);
+
+	const roleLabel = $derived(
+		user?.isSuperadmin
+			? 'Superadmin'
+			: user?.role === 'read-write'
+				? 'Read & write'
+				: 'Read only'
+	);
 
 	function handleLinkClick() {
 		onCloseMobile?.();
 	}
 </script>
 
-<!-- Mobile Overlay Backdrop -->
 {#if mobileOpen}
 	<div
 		role="button"
 		tabindex="0"
-		class="fixed inset-0 bg-black/60 dark:bg-black/80 z-40 lg:hidden backdrop-blur-xs transition-opacity"
+		aria-label="Close navigation menu"
+		class="fixed inset-0 bg-black/50 z-40 lg:hidden backdrop-blur-[2px]"
 		onclick={onCloseMobile}
-		onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') onCloseMobile?.(); }}
+		onkeydown={(e) => {
+			if (e.key === 'Enter' || e.key === ' ') onCloseMobile?.();
+		}}
 	></div>
 {/if}
 
-<aside class="w-64 bg-white dark:bg-[#0e1117] border-r border-slate-300 dark:border-[#252b3b] flex flex-col justify-between shrink-0 select-none fixed inset-y-0 left-0 z-50 transition-all duration-200 lg:static lg:translate-x-0 {mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'}">
-	<!-- Branding / Mission Control Header -->
-	<div class="p-4 border-b border-slate-300 dark:border-[#252b3b] flex items-center justify-between">
-		<div class="flex items-center gap-2.5">
-			<div class="w-8 h-8 rounded-xs bg-[#ccf600]/25 text-slate-950 border border-[#a3e635] shadow-xs dark:bg-[#d4ff32]/10 dark:border-[#d4ff32]/30 dark:text-[#d4ff32] dark:shadow-none flex items-center justify-center">
-				<TerminalSquare size={18} />
-			</div>
-			<div>
-				<div class="font-display font-bold text-base tracking-tight text-slate-950 dark:text-[#f1f5f9] flex items-center gap-1.5">
-					Dashboard
-				</div>
-				<div class="font-mono text-xs text-slate-500 dark:text-[#94a3b8] tracking-widest uppercase">
-					Ops & Telemetry
-				</div>
-			</div>
-		</div>
+<aside
+	class="w-64 bg-[var(--color-sidebar)] border-r border-[var(--color-border)] flex flex-col shrink-0 select-none fixed inset-y-0 left-0 z-50 transition-[transform] duration-200 ease-[var(--ease-out)] lg:static lg:translate-x-0 {mobileOpen
+		? 'translate-x-0 shadow-[var(--shadow-float)]'
+		: '-translate-x-full'}"
+>
+	<!-- Brand header -->
+	<div class="h-14 px-4 border-b border-[var(--color-border)] flex items-center justify-between shrink-0">
+		<a href="/" onclick={handleLinkClick} class="flex items-center gap-2.5 min-w-0">
+			<BrandMark size={20} class="shrink-0 text-[var(--color-fg)]" />
+			<span class="text-sm font-medium text-[var(--color-fg)] truncate">KPI Schedule</span>
+			<span class="text-xs font-mono text-[var(--color-fg-muted)]">Admin</span>
+		</a>
 
-		<div class="flex items-center gap-2">
-			<span class="inline-block w-2 h-2 rounded-full bg-emerald-600 dark:bg-[#10b981] animate-pulse" title="System Operational"></span>
-			<button
-				onclick={onCloseMobile}
-				class="lg:hidden p-1 text-slate-600 hover:text-slate-950 rounded hover:bg-slate-100 dark:text-[#94a3b8] dark:hover:text-white dark:hover:bg-[#252b3b]/60 transition-colors"
-				title="Close Menu"
-			>
-				<X size={18} />
-			</button>
-		</div>
+		<button
+			type="button"
+			onclick={onCloseMobile}
+			class="lg:hidden h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--color-fg-muted)] hover:text-[var(--color-fg)] hover:bg-[var(--color-hover)] transition-colors duration-150 cursor-pointer"
+			aria-label="Close menu"
+		>
+			<X size={16} strokeWidth={1.5} />
+		</button>
 	</div>
 
-	<!-- Main Navigation Links -->
-	<nav class="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-		<!-- Section: Systems -->
-		<div class="px-2 pb-1.5 text-xs font-mono tracking-widest uppercase text-slate-500 dark:text-[#64748b]">
-			Telemetry
-		</div>
-
-		<a
-			href="/"
-			onclick={handleLinkClick}
-			class="flex items-center gap-2.5 px-3 py-2 rounded-xs text-sm font-mono transition-colors {isOverviewActive ? 'bg-slate-100 text-slate-950 font-bold border border-slate-300 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:border-[#d4ff32]/20 dark:shadow-none' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:bg-[#181c26] dark:hover:text-[#f1f5f9]'}"
-		>
-			<LayoutDashboard size={16} />
-			<span>Overview</span>
-		</a>
-
-		<a
-			href="/actions"
-			onclick={handleLinkClick}
-			class="flex items-center gap-2.5 px-3 py-2 rounded-xs text-sm font-mono transition-colors {isActionsActive ? 'bg-slate-100 text-slate-950 font-bold border border-slate-300 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:border-[#d4ff32]/20 dark:shadow-none' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:bg-[#181c26] dark:hover:text-[#f1f5f9]'}"
-		>
-			<Activity size={16} />
-			<span>Action Stream</span>
-		</a>
-
-		<!-- Section: User Feedback -->
-		<div class="pt-5 px-2 pb-1.5 text-xs font-mono tracking-widest uppercase text-slate-500 dark:text-[#64748b]">
-			Support
-		</div>
-
-		<a
-			href="/issues"
-			onclick={handleLinkClick}
-			class="flex items-center justify-between px-3 py-2 rounded-xs text-sm font-mono transition-colors {isIssuesActive ? 'bg-slate-100 text-slate-950 font-bold border border-slate-300 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:border-[#d4ff32]/20 dark:shadow-none' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:bg-[#181c26] dark:hover:text-[#f1f5f9]'}"
-		>
-			<div class="flex items-center gap-2.5">
-				<Inbox size={16} />
-				<span>Issue Queue</span>
-			</div>
-			{#if user?.role === 'read-only'}
-				<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/30 flex items-center gap-1 font-semibold">
-					<Lock size={10} /> RO
-				</span>
-			{/if}
-		</a>
-
-		<!-- Section: Database Storage -->
-		<div class="pt-5 px-2 pb-1.5 text-xs font-mono tracking-widest uppercase text-slate-500 dark:text-[#64748b]">
-			Storage Engine
-		</div>
-
-		<a
-			href="/database"
-			onclick={handleLinkClick}
-			class="flex items-center gap-2.5 px-3 py-2 rounded-xs text-sm font-mono transition-colors {isDatabaseActive ? 'bg-slate-100 text-slate-950 font-bold border border-slate-300 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:border-[#d4ff32]/20 dark:shadow-none' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:bg-[#181c26] dark:hover:text-[#f1f5f9]'}"
-		>
-			<Database size={16} />
-			<span>Tables & Rows</span>
-		</a>
-
-		<a
-			href="/database/query"
-			onclick={handleLinkClick}
-			class="flex items-center justify-between px-3 py-2 rounded-xs text-sm font-mono transition-colors {isQueryActive ? 'bg-slate-100 text-slate-950 font-bold border border-slate-300 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:border-[#d4ff32]/20 dark:shadow-none' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:bg-[#181c26] dark:hover:text-[#f1f5f9]'}"
-		>
-			<div class="flex items-center gap-2.5">
-				<TerminalSquare size={16} />
-				<span>SQL Workspace</span>
-			</div>
-			{#if user?.role === 'read-only'}
-				<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/30 flex items-center gap-1 font-semibold">
-					<Lock size={10} /> RO
-				</span>
-			{/if}
-		</a>
-
-		<!-- Section: Security & Access -->
-		<div class="pt-5 px-2 pb-1.5 text-xs font-mono tracking-widest uppercase text-slate-500 dark:text-[#64748b]">
-			Governance
-		</div>
-
-		{#if user?.isSuperadmin}
+	<!-- Primary navigation -->
+	<nav aria-label="Main navigation" class="flex-1 px-3 py-4 overflow-y-auto">
+		<div class="px-3 pt-1 pb-2 text-xs text-[var(--color-fg-muted)]">Observe</div>
+		<div class="space-y-1">
 			<a
-				href="/admins"
+				href="/"
 				onclick={handleLinkClick}
-				class="flex items-center gap-2.5 px-3 py-2 rounded-xs text-sm font-mono transition-colors {isAdminsActive ? 'bg-slate-100 text-slate-950 font-bold border border-slate-300 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:border-[#d4ff32]/20 dark:shadow-none' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:bg-[#181c26] dark:hover:text-[#f1f5f9]'}"
+				aria-current={isOverviewActive ? 'page' : undefined}
+				class="h-9 px-3 rounded-lg flex items-center gap-2.5 text-sm border transition-colors duration-150 {isOverviewActive
+					? 'bg-[var(--color-raised)] text-[var(--color-fg)] font-medium border-[var(--color-border)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+					: 'border-transparent text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]'}"
 			>
-				<Users size={16} />
-				<span>Admin Access</span>
+				<span class="w-4 inline-flex items-center justify-center shrink-0">
+					<LayoutDashboard size={16} strokeWidth={1.5} />
+				</span>
+				<span>Overview</span>
 			</a>
-		{:else}
-			<div
-				class="flex items-center justify-between px-3 py-2 rounded-xs text-sm font-mono text-slate-400 dark:text-[#475569] cursor-not-allowed opacity-60"
-				title="Restricted: Requires Superadmin"
-			>
-				<div class="flex items-center gap-2.5">
-					<Users size={16} />
-					<span>Admin Access</span>
-				</div>
-				<Lock size={13} />
-			</div>
-		{/if}
 
-		<a
-			href="/settings"
-			onclick={handleLinkClick}
-			class="flex items-center gap-2.5 px-3 py-2 rounded-xs text-sm font-mono transition-colors {isSettingsActive ? 'bg-slate-100 text-slate-950 font-bold border border-slate-300 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:border-[#d4ff32]/20 dark:shadow-none' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-[#94a3b8] dark:hover:bg-[#181c26] dark:hover:text-[#f1f5f9]'}"
-		>
-			<Settings size={16} />
-			<span>Settings</span>
-		</a>
+			<a
+				href="/actions"
+				onclick={handleLinkClick}
+				aria-current={isActionsActive ? 'page' : undefined}
+				class="h-9 px-3 rounded-lg flex items-center gap-2.5 text-sm border transition-colors duration-150 {isActionsActive
+					? 'bg-[var(--color-raised)] text-[var(--color-fg)] font-medium border-[var(--color-border)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+					: 'border-transparent text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]'}"
+			>
+				<span class="w-4 inline-flex items-center justify-center shrink-0">
+					<Activity size={16} strokeWidth={1.5} />
+				</span>
+				<span>Activity</span>
+			</a>
+
+			<a
+				href="/issues"
+				onclick={handleLinkClick}
+				aria-current={isIssuesActive ? 'page' : undefined}
+				class="h-9 px-3 rounded-lg flex items-center justify-between gap-2 text-sm border transition-colors duration-150 {isIssuesActive
+					? 'bg-[var(--color-raised)] text-[var(--color-fg)] font-medium border-[var(--color-border)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+					: 'border-transparent text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]'}"
+			>
+				<span class="flex items-center gap-2.5 min-w-0">
+					<span class="w-4 inline-flex items-center justify-center shrink-0">
+						<Inbox size={16} strokeWidth={1.5} />
+					</span>
+					<span>Issues</span>
+				</span>
+				{#if user?.role === 'read-only'}
+					<span class="text-xs font-mono text-[var(--color-fg-muted)]">RO</span>
+				{/if}
+			</a>
+		</div>
+
+		<div class="px-3 pt-6 pb-2 text-xs text-[var(--color-fg-muted)]">System</div>
+		<div class="space-y-1">
+			<a
+				href="/database"
+				onclick={handleLinkClick}
+				aria-current={isDatabaseActive ? 'page' : undefined}
+				class="h-9 px-3 rounded-lg flex items-center gap-2.5 text-sm border transition-colors duration-150 {isDatabaseActive
+					? 'bg-[var(--color-raised)] text-[var(--color-fg)] font-medium border-[var(--color-border)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+					: 'border-transparent text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]'}"
+			>
+				<span class="w-4 inline-flex items-center justify-center shrink-0">
+					<Database size={16} strokeWidth={1.5} />
+				</span>
+				<span>Database</span>
+			</a>
+
+			<a
+				href="/settings"
+				onclick={handleLinkClick}
+				aria-current={isSettingsActive ? 'page' : undefined}
+				class="h-9 px-3 rounded-lg flex items-center gap-2.5 text-sm border transition-colors duration-150 {isSettingsActive
+					? 'bg-[var(--color-raised)] text-[var(--color-fg)] font-medium border-[var(--color-border)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+					: 'border-transparent text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]'}"
+			>
+				<span class="w-4 inline-flex items-center justify-center shrink-0">
+					<Settings size={16} strokeWidth={1.5} />
+				</span>
+				<span>Settings</span>
+			</a>
+		</div>
 	</nav>
+
+	<!-- Account footer -->
+	{#if user}
+		<div class="p-3 border-t border-[var(--color-border)] space-y-2 shrink-0">
+			<div class="px-2 py-1 min-w-0">
+				<div class="text-xs font-medium text-[var(--color-fg)] truncate" title={user.email}>
+					{user.email}
+				</div>
+				<div class="text-xs text-[var(--color-fg-muted)] mt-0.5">{roleLabel}</div>
+			</div>
+			<a
+				href="/auth/logout"
+				class="h-8 px-2 rounded-lg flex items-center gap-2 text-xs text-[var(--color-fg-secondary)] hover:text-[var(--color-negative)] hover:bg-[var(--color-negative-soft)] transition-colors duration-150"
+			>
+				<LogOut size={14} strokeWidth={1.5} />
+				<span>Sign out</span>
+			</a>
+		</div>
+	{/if}
 </aside>

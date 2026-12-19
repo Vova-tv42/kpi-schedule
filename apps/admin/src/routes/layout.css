@@ -3,93 +3,166 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: 'Geist', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-display: 'Bricolage Grotesque', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	--font-sans: 'Geist', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+	--font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+	--ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root {
+	color-scheme: light;
+	--color-sidebar: #f4f4f6;
+	--color-canvas: #fafafa;
+	--color-surface: #ffffff;
+	--color-raised: #f2f2f5;
+	--color-hover: #ebebef;
+	--color-border: rgba(20, 20, 23, 0.09);
+	--color-border-strong: rgba(20, 20, 23, 0.16);
+	--color-fg: #141417;
+	--color-fg-secondary: #52525b;
+	--color-fg-muted: #71717a;
+	--color-accent: #1d5bd6;
+	--color-accent-soft: rgba(29, 91, 214, 0.09);
+	--color-btn-primary: #141417;
+	--color-btn-primary-hover: #27272d;
+	--color-btn-primary-fg: #fafafa;
+	--color-positive: #15803d;
+	--color-positive-soft: rgba(21, 128, 61, 0.1);
+	--color-warning: #b45309;
+	--color-warning-soft: rgba(180, 83, 9, 0.1);
+	--color-negative: #dc2626;
+	--color-negative-soft: rgba(220, 38, 38, 0.1);
+	--color-info: #0369a1;
+	--color-info-soft: rgba(3, 105, 161, 0.1);
+	--color-duplicate: #6d28d9;
+	--color-duplicate-soft: rgba(109, 40, 217, 0.1);
+	--shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+	--shadow-float: 0 8px 24px rgba(0, 0, 0, 0.08);
+	--scrollbar-thumb: rgba(20, 20, 23, 0.22);
+	--scrollbar-track: transparent;
+}
+
+.dark {
+	color-scheme: dark;
+	--color-sidebar: #0d0d0f;
+	--color-canvas: #121215;
+	--color-surface: #18181c;
+	--color-raised: #222227;
+	--color-hover: #2a2a30;
+	--color-border: rgba(237, 237, 240, 0.08);
+	--color-border-strong: rgba(237, 237, 240, 0.15);
+	--color-fg: #ededf0;
+	--color-fg-secondary: #a1a1aa;
+	--color-fg-muted: #7e7e88;
+	--color-accent: #5b9cf6;
+	--color-accent-soft: rgba(91, 156, 246, 0.14);
+	--color-btn-primary: #ededf0;
+	--color-btn-primary-hover: #ffffff;
+	--color-btn-primary-fg: #121215;
+	--color-positive: #4cc38a;
+	--color-positive-soft: rgba(76, 195, 138, 0.13);
+	--color-warning: #e5a93c;
+	--color-warning-soft: rgba(229, 169, 60, 0.13);
+	--color-negative: #e55353;
+	--color-negative-soft: rgba(229, 83, 83, 0.13);
+	--color-info: #56b4d3;
+	--color-info-soft: rgba(86, 180, 211, 0.13);
+	--color-duplicate: #a78bfa;
+	--color-duplicate-soft: rgba(167, 139, 250, 0.13);
+	--shadow-sm: none;
+	--shadow-float: 0 12px 32px rgba(0, 0, 0, 0.45);
+	--scrollbar-thumb: rgba(237, 237, 240, 0.18);
+	--scrollbar-track: transparent;
 }
 
 @layer base {
-	:root {
-		color-scheme: light;
-		--font-display: 'Bricolage Grotesque', sans-serif;
-		--font-mono: 'JetBrains Mono', monospace;
-		--font-sans: 'Geist', sans-serif;
-		--color-bg-base: #f4f5f8;
-		--color-bg-panel: #ffffff;
-		--color-bg-surface: #f8fafc;
-		--color-border: #cbd5e1;
-		--color-accent: #ccf600;
-		--color-text: #090d16;
-	}
-
-	.dark {
-		color-scheme: dark;
-		--color-bg-base: #0a0b0e;
-		--color-bg-panel: #12151d;
-		--color-bg-surface: #181c26;
-		--color-border: #252b3b;
-		--color-accent: #d4ff32;
-		--color-text: #e6edf3;
+	html {
+		accent-color: var(--color-accent);
 	}
 
 	body {
-		background-color: var(--color-bg-base);
-		color: var(--color-text);
+		background-color: var(--color-canvas);
+		color: var(--color-fg);
 		font-family: var(--font-sans);
-		transition: background-color 0.15s ease, color 0.15s ease;
+		transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+	}
+
+	:focus-visible {
+		outline: 2px solid var(--color-accent);
+		outline-offset: 2px;
 	}
 }
 
-.font-display {
-	font-family: 'Bricolage Grotesque', sans-serif;
+/* Standard scrollbars (never transition scrollbar-color) */
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-.font-mono {
-	font-family: 'JetBrains Mono', monospace;
+@supports not (scrollbar-color: auto) {
+	* {
+		scrollbar-width: auto;
+	}
+
+	*::-webkit-scrollbar {
+		width: 8px;
+		height: 8px;
+	}
+
+	*::-webkit-scrollbar-track {
+		background: var(--scrollbar-track);
+	}
+
+	*::-webkit-scrollbar-thumb {
+		background: var(--scrollbar-thumb);
+		border-radius: 4px;
+	}
 }
 
-/* Technical blueprint / cyber grid pattern */
-.bg-tech-grid {
-	background-size: 32px 32px;
-	background-image: 
-		linear-gradient(to right, rgba(15, 23, 42, 0.06) 1px, transparent 1px),
-		linear-gradient(to bottom, rgba(15, 23, 42, 0.06) 1px, transparent 1px);
+/* Native <dialog> modal rules */
+dialog:modal {
+	overscroll-behavior: contain;
 }
 
-.dark .bg-tech-grid {
-	background-image: 
-		linear-gradient(to right, rgba(37, 43, 59, 0.35) 1px, transparent 1px),
-		linear-gradient(to bottom, rgba(37, 43, 59, 0.35) 1px, transparent 1px);
+dialog::backdrop {
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background-color: rgba(0, 0, 0, 0.48);
+	backdrop-filter: blur(2px);
 }
 
-/* Custom technical hairline scrollbar */
-::-webkit-scrollbar {
-	width: 6px;
-	height: 6px;
+.dark dialog::backdrop {
+	background-color: rgba(0, 0, 0, 0.72);
 }
 
-::-webkit-scrollbar-track {
-	background: #f4f5f8;
+dialog.admin-dialog[open] {
+	display: flex;
+	flex-direction: column;
 }
 
-.dark ::-webkit-scrollbar-track {
-	background: #0a0b0e;
+/* Table region wrapper */
+.table-region {
+	overflow-x: auto;
+	max-inline-size: 100%;
 }
 
-::-webkit-scrollbar-thumb {
-	background: #cbd5e1;
-	border-radius: 3px;
+/* Subtle page entrance */
+@keyframes page-enter {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
 }
 
-.dark ::-webkit-scrollbar-thumb {
-	background: #252b3b;
-	border-radius: 3px;
+.page-enter {
+	animation: page-enter 280ms var(--ease-out) both;
 }
 
-::-webkit-scrollbar-thumb:hover {
-	background: #94a3b8;
-}
-
-.dark ::-webkit-scrollbar-thumb:hover {
-	background: #374151;
+@media (prefers-reduced-motion: reduce) {
+	.page-enter {
+		animation: none;
+	}
 }

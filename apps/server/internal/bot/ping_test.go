@@ -41,7 +41,7 @@ func TestGroupPingMenuAndKeyboard(t *testing.T) {
 
 	// 1. Empty users
 	emptyMenu := formatGroupPingMenu("ІП-21", nil, "")
-	if !strings.Contains(emptyMenu, "Список користувачів для /ping порожній") {
+	if !strings.Contains(emptyMenu, "Список порожній") {
 		t.Errorf("expected empty notice, got:\n%s", emptyMenu)
 	}
 	emptyKB := groupPingKeyboard(groupID, nil, 0)
@@ -166,7 +166,7 @@ func TestGroupPingSetConfirmationAndKeyboard(t *testing.T) {
 	}
 
 	successText := formatGroupPingSetSuccess(callerName, groupName, 2)
-	if !strings.Contains(successText, "Іван Петренко") || !strings.Contains(successText, "ІП-21") || !strings.Contains(successText, "успішно оновлено") || !strings.Contains(successText, "2") {
+	if !strings.Contains(successText, "Іван Петренко") || !strings.Contains(successText, "ІП-21") || !strings.Contains(successText, "оновлено") || !strings.Contains(successText, "2") {
 		t.Errorf("unexpected success text:\n%s", successText)
 	}
 }

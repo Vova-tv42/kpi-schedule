@@ -1,19 +1,8 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import Modal from '$lib/components/Modal.svelte';
-	import {
-		Activity,
-		RefreshCw,
-		Search,
-		Filter,
-		Clock,
-		Zap,
-		AlertCircle,
-		CheckCircle,
-		Info,
-		ChevronLeft,
-		ChevronRight
-	} from 'lucide-svelte';
+	import Badge from '$lib/components/Badge.svelte';
+	import { RefreshCw, Search, ChevronLeft, ChevronRight, Copy, Check } from 'lucide-svelte';
 
 	interface ActionItem {
 		id: string;
@@ -21,9 +10,37 @@
 		action_name: string;
 		status_code: number;
 		duration_ms: number;
-		metadata: any;
+		metadata: unknown;
 		created_at: string;
 	}
+
+	const CATEGORIES: { value: string; label: string }[] = [
+		{ value: '', label: 'All' },
+		{ value: 'telegram_command', label: 'Commands' },
+		{ value: 'telegram_callback', label: 'Callbacks' },
+		{ value: 'telegram_message', label: 'Messages' },
+		{ value: 'extension_sync', label: 'Syncs' },
+		{ value: 'cron_alert', label: 'Alerts' },
+		{ value: 'admin_action', label: 'Admin' }
+	];
+
+	const CATEGORY_BADGE: Record<string, 'cyan' | 'emerald' | 'violet' | 'lime' | 'slate'> = {
+		telegram_command: 'cyan',
+		telegram_callback: 'slate',
+		telegram_message: 'slate',
+		extension_sync: 'emerald',
+		cron_alert: 'violet',
+		admin_action: 'lime'
+	};
+
+	const CATEGORY_NAME: Record<string, string> = {
+		telegram_command: 'Command',
+		telegram_callback: 'Callback',
+		telegram_message: 'Message',
+		extension_sync: 'Sync',
+		cron_alert: 'Alert',
+		admin_action: 'Admin'
+	};
 
 	let actions = $state<ActionItem[]>([]);
 	let total = $state<number>(0);
@@ -34,13 +51,13 @@
 	let offset = $state<number>(0);
 	let isLoading = $state<boolean>(true);
 	let autoRefresh = $state<boolean>(true);
-	let autoRefreshTimer: any = null;
+	let autoRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
-	// Filters
 	let filterType = $state<string>('');
 	let filterStatus = $state<string>('');
 	let searchQuery = $state<string>('');
-	let selectedMetadata = $state<any | null>(null);
+	let selectedMetadata = $state<unknown | null>(null);
+	let copied = $state(false);
 
 	async function loadActions() {
 		isLoading = true;
@@ -51,7 +68,7 @@
 			});
 			if (filterType) params.set('action_type', filterType);
 			if (filterStatus) params.set('status', filterStatus);
-			if (searchQuery) params.set('search', searchQuery);
+			if (searchQuery.trim()) params.set('search', searchQuery.trim());
 
 			const res = await fetch(`/api/actions?${params.toString()}`);
 			if (res.ok) {
@@ -62,14 +79,15 @@
 				uniqueUsers24h = data.unique_users_24h || 0;
 				retentionHours = data.retention_hours || 72;
 			}
-		} catch (err) {
-			console.error('Failed to load actions:', err);
+		} catch {
+			// Keep existing rows visible on transient poll failure
 		} finally {
 			isLoading = false;
 		}
 	}
 
-	function handleSearch() {
+	function handleSearch(e?: SubmitEvent) {
+		e?.preventDefault();
 		offset = 0;
 		loadActions();
 	}
@@ -86,17 +104,16 @@
 		loadActions();
 	}
 
-	function setupAutoRefresh() {
-		if (autoRefreshTimer) clearInterval(autoRefreshTimer);
+	$effect(() => {
+		if (autoRefreshTimer) {
+			clearInterval(autoRefreshTimer);
+			autoRefreshTimer = null;
+		}
 		if (autoRefresh) {
 			autoRefreshTimer = setInterval(() => {
 				loadActions();
 			}, 8000);
 		}
-	}
-
-	$effect(() => {
-		setupAutoRefresh();
 		return () => {
 			if (autoRefreshTimer) clearInterval(autoRefreshTimer);
 		};
@@ -110,18 +127,35 @@
 		if (autoRefreshTimer) clearInterval(autoRefreshTimer);
 	});
 
-	// Derived metrics
 	const successCount = $derived(actions.filter((a) => a.status_code >= 200 && a.status_code < 300).length);
 	const successRate = $derived(actions.length > 0 ? Math.round((successCount / actions.length) * 100) : 100);
 	const avgDuration = $derived(
-		actions.length > 0 ? Math.round(actions.reduce((acc, a) => acc + (Number(a.duration_ms) || 0), 0) / actions.length) : 0
+		actions.length > 0
+			? Math.round(actions.reduce((acc, a) => acc + (Number(a.duration_ms) || 0), 0) / actions.length)
+			: 0
 	);
 	const errorCount = $derived(actions.filter((a) => a.status_code >= 400).length);
+	const hasActiveFilter = $derived(!!filterType || !!filterStatus || !!searchQuery.trim());
+
+	async function copyPayload() {
+		if (selectedMetadata === null) return;
+		try {
+			await navigator.clipboard.writeText(JSON.stringify(selectedMetadata, null, 2));
+			copied = true;
+			setTimeout(() => (copied = false), 1500);
+		} catch {
+			// Clipboard unavailable
+		}
+	}
 
 	function formatTime(iso: string) {
 		try {
-			const d = new Date(iso);
-			return d.toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+			return new Date(iso).toLocaleTimeString([], {
+				hour12: false,
+				hour: '2-digit',
+				minute: '2-digit',
+				second: '2-digit'
+			});
 		} catch {
 			return iso;
 		}
@@ -129,7 +163,7 @@
 
 	function formatRelativeTime(dateStr: string) {
 		try {
-			const diff = (Date.now() - new Date(dateStr).getTime()) / 1000;
+			const diff = Math.max(0, (Date.now() - new Date(dateStr).getTime()) / 1000);
 			if (diff < 60) return `${Math.floor(diff)}s ago`;
 			if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
 			if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
@@ -141,278 +175,222 @@
 </script>
 
 <svelte:head>
-	<title>KPI Schedule | Action Telemetry Stream</title>
+	<title>Activity · KPI Schedule Admin</title>
 </svelte:head>
 
-<div class="space-y-6">
-	<!-- Page Header -->
-	<div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-300 dark:border-[#252b3b] pb-4">
-		<div>
-			<div class="flex items-center gap-2 mb-1">
-				<Activity size={22} class="text-sky-600 dark:text-[#06b6d4]" />
-				<h1 class="font-display font-extrabold text-2xl sm:text-3xl text-slate-950 dark:text-[#f1f5f9] tracking-tight">
-					ANONYMOUS ACTION TELEMETRY
-				</h1>
-			</div>
-		</div>
+<div class="space-y-6 page-enter">
+	<!-- Header -->
+	<div class="flex flex-wrap items-center justify-between gap-4">
+		<h1 class="text-2xl font-medium text-[var(--color-fg)] tracking-[-0.015em]">Activity</h1>
 
-		<!-- Stream Mode & Reconnect Controls -->
-		<div class="flex items-center gap-3">
-			{#if autoRefresh}
-				<span class="flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-emerald-100 text-emerald-900 text-xs font-mono font-medium border border-emerald-300 dark:bg-[#10b981]/15 dark:text-[#10b981] dark:border-[#10b981]/30">
-					<span class="w-2 h-2 rounded-full bg-emerald-600 dark:bg-[#10b981] animate-pulse"></span>
-					<span>8s LIVE SYNC</span>
-				</span>
-			{:else}
-				<span class="flex items-center gap-1.5 px-3 py-1.5 rounded-xs bg-slate-100 text-slate-600 text-xs font-mono font-medium border border-slate-300 dark:border-transparent dark:bg-[#252b3b] dark:text-[#94a3b8]">
-					<span class="w-2 h-2 rounded-full bg-slate-400 dark:bg-[#64748b]"></span>
-					<span>PAUSED</span>
-				</span>
-			{/if}
+		<div class="flex items-center gap-2">
+			<button
+				type="button"
+				onclick={() => (autoRefresh = !autoRefresh)}
+				aria-pressed={autoRefresh}
+				class="h-9 px-3 rounded-lg border text-sm font-medium inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer {autoRefresh
+					? 'border-[color-mix(in_srgb,var(--color-positive)_30%,transparent)] bg-[var(--color-positive-soft)] text-[var(--color-positive)]'
+					: 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-fg-secondary)] hover:bg-[var(--color-hover)] hover:text-[var(--color-fg)]'}"
+			>
+				<span
+					class="w-1.5 h-1.5 rounded-full shrink-0"
+					style="background-color: {autoRefresh ? 'var(--color-positive)' : 'var(--color-fg-muted)'}"
+				></span>
+				<span>{autoRefresh ? 'Live 8s' : 'Paused'}</span>
+			</button>
 
 			<button
+				type="button"
 				onclick={loadActions}
 				disabled={isLoading}
-				class="p-2 bg-white hover:bg-slate-100 text-slate-700 dark:bg-[#181c26] dark:hover:bg-[#252b3b] dark:text-[#f1f5f9] border border-slate-300 dark:border-[#252b3b] rounded-xs text-xs sm:text-sm font-mono flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs dark:shadow-none"
-				title="Re-sync telemetry stream"
+				class="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] inline-flex items-center gap-2 transition-colors duration-150 cursor-pointer disabled:opacity-50"
 			>
-				<RefreshCw size={13} class={isLoading ? 'animate-spin text-emerald-600 dark:text-[#d4ff32]' : ''} />
-				<span>Re-sync</span>
+				<RefreshCw size={15} strokeWidth={1.5} class={isLoading ? 'animate-spin' : ''} />
+				<span>Refresh</span>
 			</button>
 		</div>
 	</div>
 
-	<!-- Telemetry Diagnostics Cards -->
-	<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs shadow-xs dark:shadow-none">
-			<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b] block mb-1">Unique Users</span>
-			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">{uniqueUsers.toLocaleString()}</div>
-			<div class="text-[11px] font-mono text-slate-500 dark:text-[#64748b] mt-1">
-				{#if filterType || filterStatus || searchQuery}
-					Matching filter • 24h overall: {uniqueUsers24h.toLocaleString()}
-				{:else}
-					24h: {uniqueUsers24h.toLocaleString()} • Last {retentionHours}h
-				{/if}
+	<!-- Stats row -->
+	<div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+		<div class="p-5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)]">
+			<div class="text-xs text-[var(--color-fg-secondary)]">Unique users</div>
+			<div class="mt-2 text-[28px] font-medium leading-none tabular-nums text-[var(--color-fg)]">
+				{uniqueUsers.toLocaleString()}
+			</div>
+			<div class="mt-2 text-xs text-[var(--color-fg-muted)] tabular-nums">
+				{hasActiveFilter
+					? `Filtered · ${uniqueUsers24h.toLocaleString()} in 24h`
+					: `${uniqueUsers24h.toLocaleString()} in 24h · ${retentionHours}h window`}
 			</div>
 		</div>
 
-		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs shadow-xs dark:shadow-none">
-			<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b] block mb-1">Total Telemetry Events</span>
-			<div class="font-display font-bold text-3xl text-slate-950 dark:text-[#f1f5f9]">{total.toLocaleString()}</div>
+		<div class="p-5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)]">
+			<div class="text-xs text-[var(--color-fg-secondary)]">Matching events</div>
+			<div class="mt-2 text-[28px] font-medium leading-none tabular-nums text-[var(--color-fg)]">
+				{total.toLocaleString()}
+			</div>
+			<div class="mt-2 text-xs text-[var(--color-fg-muted)] tabular-nums">
+				Showing {actions.length} per page
+			</div>
 		</div>
 
-		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs shadow-xs dark:shadow-none">
-			<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b] block mb-1">Avg Execution Duration</span>
-			<div class="font-display font-bold text-3xl text-emerald-700 dark:text-[#10b981]">{avgDuration}ms</div>
+		<div class="p-5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)]">
+			<div class="text-xs text-[var(--color-fg-secondary)]">Avg latency</div>
+			<div class="mt-2 text-[28px] font-medium leading-none tabular-nums text-[var(--color-fg)]">
+				{avgDuration} <span class="text-sm font-normal text-[var(--color-fg-muted)]">ms</span>
+			</div>
+			<div class="mt-2 text-xs text-[var(--color-fg-muted)]">Current page</div>
 		</div>
 
-		<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-4 rounded-xs shadow-xs dark:shadow-none">
-			<span class="text-xs font-mono tracking-wider uppercase text-slate-500 dark:text-[#64748b] block mb-1">Success Rate</span>
-			<div class="flex items-center gap-2">
-  			<div class="font-display font-bold text-3xl {successRate >= 95 ? 'text-emerald-700 dark:text-[#10b981]' : 'text-amber-600 dark:text-amber-400'}">{successRate}%</div>
-        {#if successCount > 0 && errorCount > 0}
-     			<span class="text-sm font-mono text-slate-500 dark:text-[#64748b]">(<span class="text-emerald-700 dark:text-[#10b981cc]">{successCount} OK</span> • <span class="text-amber-700 dark:text-amber-400/80">{errorCount} Errors</span>)</span>
-   			{/if}
+		<div class="p-5 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)]">
+			<div class="text-xs text-[var(--color-fg-secondary)]">Success rate</div>
+			<div
+				class="mt-2 text-[28px] font-medium leading-none tabular-nums {successRate >= 95
+					? 'text-[var(--color-positive)]'
+					: 'text-[var(--color-warning)]'}"
+			>
+				{successRate}%
+			</div>
+			<div class="mt-2 text-xs text-[var(--color-fg-muted)] tabular-nums">
+				{errorCount > 0 ? `${errorCount} errors on page` : 'No errors on page'}
 			</div>
 		</div>
 	</div>
 
-	<!-- Filter Strip -->
-	<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] p-3.5 rounded-xs space-y-3 font-mono text-xs sm:text-sm shadow-xs dark:shadow-none">
-		<div class="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-			<!-- Action Type Filter Pills -->
-			<div class="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0">
+	<!-- Unified filter + table card -->
+	<div class="rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] shadow-[var(--shadow-sm)] overflow-hidden">
+		<!-- Category tabs -->
+		<div class="px-5 border-b border-[var(--color-border)] flex items-center gap-5 overflow-x-auto">
+			{#each CATEGORIES as cat (cat.value)}
 				<button
-					onclick={() => setFilterType('')}
-					class="px-2.5 py-1 text-xs font-mono tracking-wider uppercase rounded-xs border transition-colors cursor-pointer {filterType === ''
-						? 'bg-slate-900 text-white font-bold border-slate-950 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:font-semibold dark:border-[#d4ff32]/30 dark:shadow-none'
-						: 'border-slate-300 bg-slate-50 text-slate-600 hover:text-slate-950 hover:bg-slate-100 dark:border-[#252b3b] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
+					type="button"
+					onclick={() => setFilterType(cat.value)}
+					aria-pressed={filterType === cat.value}
+					class="relative py-3 text-sm font-medium whitespace-nowrap shrink-0 transition-colors duration-150 cursor-pointer {filterType === cat.value
+						? 'text-[var(--color-fg)]'
+						: 'text-[var(--color-fg-secondary)] hover:text-[var(--color-fg)]'}"
 				>
-					ALL
+					{cat.label}
+					{#if filterType === cat.value}
+						<span class="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--color-accent)]"></span>
+					{/if}
 				</button>
-				<button
-					onclick={() => setFilterType('telegram_command')}
-					class="px-2.5 py-1 text-xs font-mono tracking-wider uppercase rounded-xs border transition-colors cursor-pointer whitespace-nowrap {filterType === 'telegram_command'
-						? 'bg-slate-900 text-white font-bold border-slate-950 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:font-semibold dark:border-[#d4ff32]/30 dark:shadow-none'
-						: 'border-slate-300 bg-slate-50 text-slate-600 hover:text-slate-950 hover:bg-slate-100 dark:border-[#252b3b] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
-				>
-					COMMANDS
-				</button>
-				<button
-					onclick={() => setFilterType('telegram_callback')}
-					class="px-2.5 py-1 text-xs font-mono tracking-wider uppercase rounded-xs border transition-colors cursor-pointer whitespace-nowrap {filterType === 'telegram_callback'
-						? 'bg-slate-900 text-white font-bold border-slate-950 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:font-semibold dark:border-[#d4ff32]/30 dark:shadow-none'
-						: 'border-slate-300 bg-slate-50 text-slate-600 hover:text-slate-950 hover:bg-slate-100 dark:border-[#252b3b] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
-				>
-					CALLBACKS
-				</button>
-				<button
-					onclick={() => setFilterType('telegram_message')}
-					class="px-2.5 py-1 text-xs font-mono tracking-wider uppercase rounded-xs border transition-colors cursor-pointer whitespace-nowrap {filterType === 'telegram_message'
-						? 'bg-slate-900 text-white font-bold border-slate-950 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:font-semibold dark:border-[#d4ff32]/30 dark:shadow-none'
-						: 'border-slate-300 bg-slate-50 text-slate-600 hover:text-slate-950 hover:bg-slate-100 dark:border-[#252b3b] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
-				>
-					MESSAGES
-				</button>
-				<button
-					onclick={() => setFilterType('extension_sync')}
-					class="px-2.5 py-1 text-xs font-mono tracking-wider uppercase rounded-xs border transition-colors cursor-pointer whitespace-nowrap {filterType === 'extension_sync'
-						? 'bg-slate-900 text-white font-bold border-slate-950 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:font-semibold dark:border-[#d4ff32]/30 dark:shadow-none'
-						: 'border-slate-300 bg-slate-50 text-slate-600 hover:text-slate-950 hover:bg-slate-100 dark:border-[#252b3b] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
-				>
-					SYNCS
-				</button>
-				<button
-					onclick={() => setFilterType('cron_alert')}
-					class="px-2.5 py-1 text-xs font-mono tracking-wider uppercase rounded-xs border transition-colors cursor-pointer whitespace-nowrap {filterType === 'cron_alert'
-						? 'bg-slate-900 text-white font-bold border-slate-950 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:font-semibold dark:border-[#d4ff32]/30 dark:shadow-none'
-						: 'border-slate-300 bg-slate-50 text-slate-600 hover:text-slate-950 hover:bg-slate-100 dark:border-[#252b3b] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
-				>
-					ALERTS
-				</button>
-				<button
-					onclick={() => setFilterType('admin_action')}
-					class="px-2.5 py-1 text-xs font-mono tracking-wider uppercase rounded-xs border transition-colors cursor-pointer whitespace-nowrap {filterType === 'admin_action'
-						? 'bg-slate-900 text-white font-bold border-slate-950 shadow-xs dark:bg-[#d4ff32]/10 dark:text-[#d4ff32] dark:font-semibold dark:border-[#d4ff32]/30 dark:shadow-none'
-						: 'border-slate-300 bg-slate-50 text-slate-600 hover:text-slate-950 hover:bg-slate-100 dark:border-[#252b3b] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#f1f5f9]'}"
-				>
-					ADMIN
-				</button>
-			</div>
-
-			<!-- Status Filter Pills & Live Sync Toggle -->
-			<div class="flex items-center gap-3">
-				<div class="flex items-center gap-1.5">
-					<button
-						onclick={() => setFilterStatus('')}
-						class="px-2 py-0.5 text-xs font-mono rounded-xs border transition-colors cursor-pointer {filterStatus === '' ? 'border-slate-400 dark:border-[#f1f5f9] text-slate-900 dark:text-[#f1f5f9] bg-slate-100 dark:bg-[#181c26] font-semibold' : 'border-slate-300 dark:border-[#252b3b] text-slate-500 dark:text-[#64748b]'}"
-					>
-						ALL
-					</button>
-					<button
-						onclick={() => setFilterStatus('200')}
-						class="px-2 py-0.5 text-xs font-mono rounded-xs border transition-colors cursor-pointer {filterStatus === '200' ? 'border-emerald-500 bg-emerald-100 text-emerald-900 dark:border-[#10b981]/50 dark:bg-[#10b981]/15 dark:text-[#10b981] font-semibold' : 'border-slate-300 dark:border-[#252b3b] text-slate-500 dark:text-[#64748b]'}"
-					>
-						200 OK
-					</button>
-					<button
-						onclick={() => setFilterStatus('500')}
-						class="px-2 py-0.5 text-xs font-mono rounded-xs border transition-colors cursor-pointer {filterStatus === '500' ? 'border-red-500 bg-red-100 text-red-900 dark:border-[#ef4444]/50 dark:bg-[#ef4444]/15 dark:text-[#ef4444] font-semibold' : 'border-slate-300 dark:border-[#252b3b] text-slate-500 dark:text-[#64748b]'}"
-					>
-						500 ERR
-					</button>
-				</div>
-
-				<span class="text-slate-300 dark:text-[#252b3b]">|</span>
-
-				<label class="flex items-center gap-2 cursor-pointer select-none text-xs text-slate-600 dark:text-[#94a3b8]">
-					<input type="checkbox" bind:checked={autoRefresh} class="accent-emerald-600 dark:accent-[#d4ff32]" />
-					<span>Auto Sync</span>
-				</label>
-			</div>
+			{/each}
 		</div>
 
-		<!-- Search Bar -->
-		<div class="flex items-center gap-2 pt-2 border-t border-slate-200 dark:border-[#252b3b]/60">
+		<!-- Search & status filter bar -->
+		<form
+			onsubmit={handleSearch}
+			class="px-5 py-3 border-b border-[var(--color-border)] bg-[var(--color-canvas)]/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+		>
 			<div class="relative flex-1">
-				<Search size={14} class="absolute left-2.5 top-2.5 text-slate-400 dark:text-[#64748b]" />
+				<Search
+					size={15}
+					strokeWidth={1.5}
+					class="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-fg-muted)] pointer-events-none"
+				/>
 				<input
-					type="text"
+					type="search"
 					bind:value={searchQuery}
-					onkeydown={(e) => e.key === 'Enter' && handleSearch()}
-					placeholder="Search action name (e.g. /today, sync, lesson_alerts)..."
-					class="w-full pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-[#0a0b0e] text-slate-950 dark:text-[#f1f5f9] border border-slate-300 dark:border-[#252b3b] rounded-xs text-xs sm:text-sm focus:outline-none focus:border-slate-600 dark:focus:border-[#d4ff32]"
+					placeholder="Search events"
+					class="w-full h-9 pl-9 pr-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-[var(--color-fg)] placeholder:text-[var(--color-fg-muted)] focus:outline-none focus:border-[var(--color-accent)]"
 				/>
 			</div>
-			<button
-				onclick={handleSearch}
-				class="px-3.5 py-1.5 border border-slate-300 dark:border-[#252b3b] bg-slate-100 hover:bg-slate-200 dark:bg-[#181c26] dark:hover:bg-[#252b3b] text-slate-800 dark:text-[#f1f5f9] font-mono text-xs uppercase tracking-wider rounded-xs transition-colors cursor-pointer shadow-xs dark:shadow-none font-semibold"
-			>
-				Filter
-			</button>
-		</div>
-	</div>
 
-	<!-- Action Event Stream List -->
-	<div class="bg-white dark:bg-[#12151d] border border-slate-300 dark:border-[#252b3b] rounded-xs overflow-hidden flex flex-col font-mono text-xs sm:text-sm shadow-xs dark:shadow-none">
-		<div class="overflow-x-auto">
+			<div class="flex items-center gap-2">
+				<select
+					value={filterStatus}
+					onchange={(e) => setFilterStatus(e.currentTarget.value)}
+					aria-label="Filter by HTTP status"
+					class="h-9 px-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-[var(--color-fg)] focus:outline-none focus:border-[var(--color-accent)] cursor-pointer"
+				>
+					<option value="">All statuses</option>
+					<option value="200">200 OK</option>
+					<option value="500">500 Error</option>
+				</select>
+
+				<button
+					type="submit"
+					class="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] transition-colors duration-150 cursor-pointer shrink-0"
+				>
+					Filter
+				</button>
+			</div>
+		</form>
+
+		<!-- Table -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+		<div class="table-region" tabindex="0" role="region" aria-label="Activity stream">
 			<table class="w-full text-left border-collapse">
 				<thead>
-					<tr class="bg-slate-50 dark:bg-[#151922] border-b border-slate-300 dark:border-[#252b3b] text-slate-600 dark:text-[#94a3b8]">
-						<th class="py-2.5 px-4 font-medium">Timestamp</th>
-						<th class="py-2.5 px-4 font-medium">Category</th>
-						<th class="py-2.5 px-4 font-medium">Action Name</th>
-						<th class="py-2.5 px-4 font-medium">Status</th>
-						<th class="py-2.5 px-4 font-medium">Duration</th>
-						<th class="py-2.5 px-4 text-right font-medium">Details</th>
+					<tr class="border-b border-[var(--color-border)] bg-[var(--color-canvas)]/40 text-xs text-[var(--color-fg-muted)]">
+						<th class="py-2.5 px-5 font-medium whitespace-nowrap">Time</th>
+						<th class="py-2.5 px-4 font-medium whitespace-nowrap">Category</th>
+						<th class="py-2.5 px-4 font-medium">Event</th>
+						<th class="py-2.5 px-4 font-medium text-right whitespace-nowrap">Status</th>
+						<th class="py-2.5 px-4 font-medium text-right whitespace-nowrap">Latency</th>
+						<th class="py-2.5 px-5 font-medium text-right whitespace-nowrap">Payload</th>
 					</tr>
 				</thead>
-
-				<tbody class="divide-y divide-slate-200 dark:divide-[#252b3b]/60">
+				<tbody class="divide-y divide-[var(--color-border)] text-sm">
 					{#if isLoading && actions.length === 0}
 						<tr>
-							<td colspan="6" class="py-10 text-center text-slate-500 dark:text-[#64748b]">
-								<RefreshCw size={18} class="animate-spin text-emerald-600 dark:text-[#d4ff32] mx-auto mb-2" />
-								Querying DB telemetry stream...
+							<td colspan="6" class="py-12 text-center text-sm text-[var(--color-fg-muted)]">
+								Loading activity…
 							</td>
 						</tr>
 					{:else if actions.length === 0}
 						<tr>
-							<td colspan="6" class="py-10 text-center text-slate-500 dark:text-[#64748b]">
-								No action events recorded matching current filter parameters
+							<td colspan="6" class="py-12 text-center text-sm text-[var(--color-fg-muted)]">
+								No events match the current filters
 							</td>
 						</tr>
 					{:else}
 						{#each actions as act (act.id)}
-							<tr class="hover:bg-slate-50 dark:hover:bg-[#181c26]/60 transition-colors">
-								<td class="py-2.5 px-4 text-slate-500 dark:text-[#64748b] whitespace-nowrap">
-									<div class="text-slate-950 dark:text-[#f1f5f9] font-medium">{formatRelativeTime(act.created_at)}</div>
-									<div class="text-[11px] text-slate-500 dark:text-[#64748b]">{formatTime(act.created_at)}</div>
+							<tr class="hover:bg-[var(--color-hover)]/60 transition-colors duration-150">
+								<td class="py-2.5 px-5 whitespace-nowrap">
+									<div class="text-xs text-[var(--color-fg)] tabular-nums">
+										{formatRelativeTime(act.created_at)}
+									</div>
+									<div class="font-mono text-[11px] text-[var(--color-fg-muted)] tabular-nums">
+										{formatTime(act.created_at)}
+									</div>
 								</td>
-
 								<td class="py-2.5 px-4 whitespace-nowrap">
-									<span class="px-2 py-0.5 text-xs rounded-xs font-semibold {act.action_type === 'telegram_command'
-										? 'bg-sky-100 text-sky-900 border border-sky-300 dark:bg-[#06b6d4]/15 dark:text-[#06b6d4] dark:border-[#06b6d4]/30'
-										: act.action_type === 'extension_sync'
-											? 'bg-emerald-100 text-emerald-900 border border-emerald-300 dark:bg-[#10b981]/15 dark:text-[#10b981] dark:border-[#10b981]/30'
-											: act.action_type === 'cron_alert'
-												? 'bg-purple-100 text-purple-900 border border-purple-300 dark:bg-purple-500/15 dark:text-purple-400 dark:border-purple-500/30'
-												: act.action_type === 'admin_action'
-													? 'bg-[#ccf600]/30 text-emerald-950 border border-[#a3e635] dark:bg-[#d4ff32]/15 dark:text-[#d4ff32] dark:border-[#d4ff32]/30'
-													: 'bg-slate-100 text-slate-700 border border-slate-300 dark:bg-[#252b3b] dark:text-[#94a3b8]' }">
-										{act.action_type}
-									</span>
+									<Badge variant={CATEGORY_BADGE[act.action_type] ?? 'slate'}>
+										{CATEGORY_NAME[act.action_type] ?? act.action_type}
+									</Badge>
 								</td>
-
-								<td class="py-2.5 px-4 font-semibold text-slate-950 dark:text-[#f1f5f9]">
-									<code class="text-slate-950 dark:text-[#d4ff32] font-mono font-bold">{act.action_name}</code>
+								<td class="py-2.5 px-4 font-mono text-xs text-[var(--color-fg)] max-w-[360px] truncate">
+									{act.action_name}
 								</td>
-
-								<td class="py-2.5 px-4 whitespace-nowrap">
-									{#if act.status_code >= 200 && act.status_code < 300}
-										<span class="text-emerald-700 dark:text-[#10b981] font-semibold">{act.status_code} OK</span>
-									{:else if act.status_code >= 400 && act.status_code < 500}
-										<span class="text-amber-700 dark:text-amber-400 font-semibold">{act.status_code}</span>
-									{:else}
-										<span class="text-red-700 dark:text-[#ef4444] font-semibold">{act.status_code} ERR</span>
-									{/if}
+								<td
+									class="py-2.5 px-4 font-mono text-xs text-right tabular-nums whitespace-nowrap {act.status_code >= 200 && act.status_code < 300
+										? 'text-[var(--color-positive)]'
+										: act.status_code >= 400 && act.status_code < 500
+											? 'text-[var(--color-warning)]'
+											: 'text-[var(--color-negative)]'}"
+								>
+									{act.status_code}
 								</td>
-
-								<td class="py-2.5 px-4 whitespace-nowrap text-slate-600 dark:text-[#94a3b8] tabular-nums">
-									{act.duration_ms}ms
+								<td class="py-2.5 px-4 font-mono text-xs text-right text-[var(--color-fg-secondary)] tabular-nums whitespace-nowrap">
+									{act.duration_ms} ms
 								</td>
-
-								<td class="py-2.5 px-4 text-right whitespace-nowrap">
+								<td class="py-2.5 px-5 text-right whitespace-nowrap">
 									{#if act.metadata}
 										<button
-											onclick={() => (selectedMetadata = act.metadata)}
-											class="p-1 border border-slate-300 hover:border-slate-500 bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#d4ff32] dark:bg-[#0a0b0e] dark:text-[#94a3b8] dark:hover:text-[#d4ff32] rounded-xs transition-colors cursor-pointer"
-											title="Inspect Anonymous Payload"
+											type="button"
+											onclick={() => {
+												selectedMetadata = act.metadata;
+												copied = false;
+											}}
+											class="h-7 px-2.5 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-xs font-medium text-[var(--color-fg-secondary)] hover:text-[var(--color-fg)] transition-colors duration-150 cursor-pointer"
 										>
-											<Info size={14} />
+											View
 										</button>
 									{:else}
-										<span class="text-slate-400 dark:text-[#64748b]">—</span>
+										<span class="text-[var(--color-fg-muted)]">—</span>
 									{/if}
 								</td>
 							</tr>
@@ -422,14 +400,20 @@
 			</table>
 		</div>
 
-		<!-- Pagination Footer -->
-		<div class="border-t border-slate-300 dark:border-[#252b3b] bg-slate-50 dark:bg-[#0e1117] px-4 py-3 flex items-center justify-between text-xs font-mono text-slate-600 dark:text-[#64748b]">
-			<div>
-				Showing <span class="text-slate-950 dark:text-[#f1f5f9] font-medium">{actions.length}</span> of <span class="text-slate-950 dark:text-[#f1f5f9] font-medium">{total}</span> actions
-			</div>
+		<!-- Pagination -->
+		<div class="border-t border-[var(--color-border)] px-5 py-3 flex items-center justify-between gap-4 text-xs text-[var(--color-fg-secondary)]">
+			<span class="tabular-nums">
+				{#if total === 0}
+					0 events
+				{:else}
+					{offset + 1}–{Math.min(offset + actions.length, total)} of {total.toLocaleString()}
+				{/if}
+			</span>
 
-			<div class="flex items-center gap-2">
+			<div class="flex items-center gap-1.5">
 				<button
+					type="button"
+					aria-label="Previous page"
 					onclick={() => {
 						if (offset >= limit) {
 							offset -= limit;
@@ -437,14 +421,13 @@
 						}
 					}}
 					disabled={offset === 0}
-					class="p-1.5 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-transparent dark:text-[#94a3b8] dark:hover:text-white rounded-xs transition-colors cursor-pointer"
+					class="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 cursor-pointer"
 				>
-					<ChevronLeft size={14} />
+					<ChevronLeft size={15} strokeWidth={1.5} />
 				</button>
-
-				<span>Offset {offset}</span>
-
 				<button
+					type="button"
+					aria-label="Next page"
 					onclick={() => {
 						if (offset + limit < total) {
 							offset += limit;
@@ -452,30 +435,49 @@
 						}
 					}}
 					disabled={offset + limit >= total}
-					class="p-1.5 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed text-slate-700 hover:text-slate-950 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-transparent dark:text-[#94a3b8] dark:hover:text-white rounded-xs transition-colors cursor-pointer"
+					class="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors duration-150 cursor-pointer"
 				>
-					<ChevronRight size={14} />
+					<ChevronRight size={15} strokeWidth={1.5} />
 				</button>
 			</div>
 		</div>
 	</div>
 </div>
 
-<!-- Metadata Inspector Modal -->
 <Modal
 	open={selectedMetadata !== null}
-	title="ANONYMOUS ACTION PAYLOAD"
-	description="All user identifiers (IDs, names, tokens) are scrubbed at source."
-	onClose={() => (selectedMetadata = null)}
+	title="Event payload"
+	description="Identifiers are scrubbed at source."
+	onClose={() => {
+		selectedMetadata = null;
+		copied = false;
+	}}
 >
-	<div class="bg-slate-100 dark:bg-[#0a0b0e] border border-slate-300 dark:border-[#252b3b] p-3 text-slate-950 dark:text-[#e6edf3] rounded-xs overflow-x-auto max-h-72">
-		<pre class="text-xs">{JSON.stringify(selectedMetadata, null, 2)}</pre>
+	<div class="rounded-lg bg-[var(--color-canvas)] border border-[var(--color-border)] p-4 overflow-x-auto max-h-80">
+		<pre class="font-mono text-xs text-[var(--color-fg)] leading-relaxed">{JSON.stringify(selectedMetadata, null, 2)}</pre>
 	</div>
 
 	{#snippet footer()}
 		<button
-			onclick={() => (selectedMetadata = null)}
-			class="px-3.5 py-1.5 border border-slate-300 hover:border-slate-400 bg-white hover:bg-slate-100 text-slate-700 dark:border-[#252b3b] dark:hover:border-[#64748b] dark:bg-[#181c26] dark:text-[#f1f5f9] text-xs font-mono uppercase tracking-wider rounded-xs transition-colors cursor-pointer"
+			type="button"
+			onclick={copyPayload}
+			class="h-9 px-3.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] hover:bg-[var(--color-hover)] text-sm font-medium text-[var(--color-fg)] inline-flex items-center gap-1.5 transition-colors duration-150 cursor-pointer"
+		>
+			{#if copied}
+				<Check size={14} strokeWidth={1.5} class="text-[var(--color-positive)]" />
+				<span>Copied</span>
+			{:else}
+				<Copy size={14} strokeWidth={1.5} />
+				<span>Copy JSON</span>
+			{/if}
+		</button>
+		<button
+			type="button"
+			onclick={() => {
+				selectedMetadata = null;
+				copied = false;
+			}}
+			class="h-9 px-4 rounded-lg bg-[var(--color-btn-primary)] hover:bg-[var(--color-btn-primary-hover)] text-sm font-medium text-[var(--color-btn-primary-fg)] transition-colors duration-150 cursor-pointer"
 		>
 			Close
 		</button>

@@ -2,7 +2,7 @@
 
 `/issues` is a lightweight, GitHub-issues-shaped feedback channel inside the bot. A user files a bug report or feature request through a guided wizard, gets a numbered issue back (`#12`), and can watch it move through triage. Admins triage the queue from the [Admin Web Dashboard](../architecture/admin-dashboard.md).
 
-> **Language note.** Every `/issues` screen is written in **Ukrainian**, like the rest of the bot. Keep new strings in this feature Ukrainian too. Ukrainian inflects, so validation wording lives in `issueField` values (`issueFieldTitle`, `issueFieldBody`, `issueFieldReply`) rather than one shared template, and message counts go through `pluralUA` (1 / 2–4 / 5+ forms).
+> **Language note.** Every `/issues` screen is written in **Ukrainian** using informal `ти`, matching the rest of the bot. Keep new strings in this feature Ukrainian too. Ukrainian inflects, so validation wording lives in `issueField` values (`issueFieldTitle`, `issueFieldBody`, `issueFieldReply`) rather than one shared template, and message counts go through `pluralUA` (1 / 2–4 / 5+ forms).
 
 Implementation: [`internal/bot/issues.go`](../../apps/server/internal/bot/issues.go) (handlers), [`internal/bot/issues_render.go`](../../apps/server/internal/bot/issues_render.go) (screens and keyboards), [`internal/storage/issues.go`](../../apps/server/internal/storage/issues.go) (persistence), migration `00007_issues.sql`.
 
@@ -68,8 +68,7 @@ The created screen must carry the issue headline. The bot sends `ParseMode: "HTM
 #12 Експорт у календар
 💡 Пропозиція · 🕓 На розгляді
 
-Дякуємо! Команда невдовзі його розгляне.
-Перевірити статус можна будь-коли командою /issues.
+Дякуємо! Перевірити статус можна через /issues.
 ```
 
 ### Input limits
@@ -92,7 +91,7 @@ An in-flight wizard is a row in `user_issue_drafts`, keyed by `telegram_id` — 
 
 Expiry has two halves:
 
-1. **Lazy, on read.** `GetIssueDraft` deletes any row past `expires_at` and returns `ErrIssueDraftExpired` — exactly once, since the row is consumed. It hands the expired draft back alongside the error so the caller still knows which wizard message to remove; the sweeper will never see that row again. The bot then shows the root menu with the interrupted banner: *"Це зайняло забагато часу. Чернетку втрачено через 10 хвилин — нічого не збережено."*
+1. **Lazy, on read.** `GetIssueDraft` deletes any row past `expires_at` and returns `ErrIssueDraftExpired` — exactly once, since the row is consumed. It hands the expired draft back alongside the error so the caller still knows which wizard message to remove; the sweeper will never see that row again. The bot then shows the root menu with the interrupted banner: *"Час вийшов. Чернетка втрачена через 10 хв."*
 2. **Sweep, on a heartbeat.** `(*bot.Bot).SweepExpiredIssueDrafts` lists expired rows, deletes the wizard message each one left behind, then clears the row. Lazy expiry alone cannot do this: an abandoned draft is by definition never touched again. The sweep runs from the per-minute cron tick (`/api/v1/cron/lesson-alerts`, the only heartbeat that survives scale-to-zero) and from the in-process ticker used when idle shutdown is disabled. Message deletion is best-effort — Telegram refuses to delete messages older than 48 hours — but the draft is dropped either way.
 
 `storage.IssueDraftTTL` (10 minutes) is a single constant; lower it temporarily to exercise the sweep by hand.
@@ -139,7 +138,7 @@ Closing is deliberately not deletion: the history stays fully readable, only the
 
 The Reply gate is enforced in three places, not just by hiding the button: `iss:reply:` no-ops unless the state is `open`, and `handleIssueReplyInput` re-checks it before saving — a thread closed between the prompt and the answer drops the reply and shows the closed transcript instead.
 
-The thread renders the history oldest-first, each message in a `<blockquote>`, attributed `👤 Ви` or `🛠 Команда` — the admin's email is never shown to the user. Replies obey the same 3000-rune limit as issue bodies (`model.IssueCommentMaxLen`).
+The thread renders the history oldest-first, each message in a `<blockquote>`, attributed `👤 Ти` or `🛠 Команда` — the admin's email is never shown to the user. Replies obey the same 3000-rune limit as issue bodies (`model.IssueCommentMaxLen`).
 
 ### Fitting a Telegram message
 

@@ -225,45 +225,45 @@ func New(token string, svc *api.Service, db *storage.DB, botOpts ...*gotgbot.Bot
 // PrivateCommands returns the bot commands scoped to all private chats.
 func PrivateCommands() []gotgbot.BotCommand {
 	return []gotgbot.BotCommand{
-		{Command: "today", Description: "Показати розклад на сьогодні"},
-		{Command: "tomorrow", Description: "Показати розклад на завтра"},
-		{Command: "week", Description: "Показати розклад на тиждень"},
-		{Command: "urls", Description: "Посилання на онлайн-заняття"},
-		{Command: "group", Description: "Керування академічними групами"},
-		{Command: "settings", Description: "Особисті налаштування"},
-		{Command: "issues", Description: "Повідомити про помилку або запропонувати ідею"},
-		{Command: "install", Description: "Інструкція та підключення розкладу"},
-		{Command: "link", Description: "Отримати код прив'язки браузерного розширення"},
-		{Command: "start", Description: "Знайомство та головне меню"},
+		{Command: "today", Description: "Розклад на сьогодні"},
+		{Command: "tomorrow", Description: "Розклад на завтра"},
+		{Command: "week", Description: "Розклад на тиждень"},
+		{Command: "urls", Description: "Посилання на заняття"},
+		{Command: "group", Description: "Керування групами"},
+		{Command: "settings", Description: "Налаштування"},
+		{Command: "issues", Description: "Звернення та ідеї"},
+		{Command: "install", Description: "Підключити розклад"},
+		{Command: "link", Description: "Код прив'язки розширення"},
+		{Command: "start", Description: "Головне меню"},
 	}
 }
 
 // GroupCommands returns the bot commands scoped to all group chats.
 func GroupCommands() []gotgbot.BotCommand {
 	return []gotgbot.BotCommand{
-		{Command: "today", Description: "Показати розклад групи на сьогодні"},
-		{Command: "tomorrow", Description: "Показати розклад групи на завтра"},
-		{Command: "week", Description: "Показати розклад групи на тиждень"},
-		{Command: "me_today", Description: "Показати персональний розклад на сьогодні"},
-		{Command: "me_tomorrow", Description: "Показати персональний розклад на завтра"},
-		{Command: "me_week", Description: "Показати персональний розклад на тиждень"},
-		{Command: "group_url_sync", Description: "Синхронізувати посилання з розкладу групи"},
-		{Command: "ping", Description: "Покликати учасників групи"},
+		{Command: "today", Description: "Розклад групи на сьогодні"},
+		{Command: "tomorrow", Description: "Розклад групи на завтра"},
+		{Command: "week", Description: "Розклад групи на тиждень"},
+		{Command: "me_today", Description: "Мій розклад на сьогодні"},
+		{Command: "me_tomorrow", Description: "Мій розклад на завтра"},
+		{Command: "me_week", Description: "Мій розклад на тиждень"},
+		{Command: "group_url_sync", Description: "Синхронізувати посилання групи"},
+		{Command: "ping", Description: "Покликати учасників"},
 	}
 }
 
 // AdminCommands returns the bot commands scoped to chat administrators.
 func AdminCommands() []gotgbot.BotCommand {
 	return []gotgbot.BotCommand{
-		{Command: "today", Description: "Показати розклад групи на сьогодні"},
-		{Command: "tomorrow", Description: "Показати розклад групи на завтра"},
-		{Command: "week", Description: "Показати розклад групи на тиждень"},
-		{Command: "me_today", Description: "Показати персональний розклад на сьогодні"},
-		{Command: "me_tomorrow", Description: "Показати персональний розклад на завтра"},
-		{Command: "me_week", Description: "Показати персональний розклад на тиждень"},
-		{Command: "group_url_sync", Description: "Синхронізувати посилання з розкладу групи"},
-		{Command: "group", Description: "Керування академічною групою"},
-		{Command: "ping", Description: "Покликати учасників (/ping set для налаштування)"},
+		{Command: "today", Description: "Розклад групи на сьогодні"},
+		{Command: "tomorrow", Description: "Розклад групи на завтра"},
+		{Command: "week", Description: "Розклад групи на тиждень"},
+		{Command: "me_today", Description: "Мій розклад на сьогодні"},
+		{Command: "me_tomorrow", Description: "Мій розклад на завтра"},
+		{Command: "me_week", Description: "Мій розклад на тиждень"},
+		{Command: "group_url_sync", Description: "Синхронізувати посилання групи"},
+		{Command: "group", Description: "Налаштувати групу"},
+		{Command: "ping", Description: "Покликати учасників (/ping set)"},
 	}
 }
 
@@ -323,7 +323,7 @@ func (b *Bot) RegisterWebhook(webhookURL, secretToken string) error {
 	defer cancel()
 
 	// 0. Ensure commands are updated when commands configuration version changes
-	const currentCommandsVersion = "v7_group_ping"
+	const currentCommandsVersion = "v8_concise_menus"
 	if b.db != nil {
 		var cachedVer string
 		if ok, _ := b.db.CacheGet(ctx, "telegram_commands_version", 365*24*time.Hour, &cachedVer); !ok || cachedVer != currentCommandsVersion {

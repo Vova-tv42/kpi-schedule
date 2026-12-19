@@ -199,7 +199,7 @@ func TestGroupListAndConfigFormatting(t *testing.T) {
 
 	// List menu
 	listText := formatGroupListMenu(groups, "Дія успішна")
-	if !strings.Contains(listText, "Керування групами") || !strings.Contains(listText, "Дія успішна") {
+	if !strings.Contains(listText, "Мої групи") || !strings.Contains(listText, "Дія успішна") {
 		t.Fatalf("unexpected list menu text: %s", listText)
 	}
 
@@ -210,13 +210,13 @@ func TestGroupListAndConfigFormatting(t *testing.T) {
 
 	// Config screen as creator
 	cfgText := formatGroupConfig(groups[0], "", true)
-	if !strings.Contains(cfgText, "ІП-21 (ФІОТ)") || !strings.Contains(cfgText, "Чат групи ІП-21") || !strings.Contains(cfgText, "👑 Творець") {
+	if !strings.Contains(cfgText, "<b>ІП-21</b> · ФІОТ") || !strings.Contains(cfgText, "Чат групи ІП-21") || !strings.Contains(cfgText, "👑 Творець") {
 		t.Fatalf("unexpected config text for creator: %s", cfgText)
 	}
 
 	cfgKb := groupConfigKeyboard(groups[0], true)
-	if len(cfgKb.InlineKeyboard) < 5 {
-		t.Fatalf("expected at least 5 config buttons for creator, got: %d", len(cfgKb.InlineKeyboard))
+	if len(cfgKb.InlineKeyboard) != 5 {
+		t.Fatalf("expected 5 paired config rows for creator, got: %d", len(cfgKb.InlineKeyboard))
 	}
 
 	// Config screen as co-admin
@@ -228,30 +228,30 @@ func TestGroupListAndConfigFormatting(t *testing.T) {
 	foundLeave := false
 	for _, row := range cfgCoKb.InlineKeyboard {
 		for _, btn := range row {
-			if strings.Contains(btn.Text, "Вийти з керування") {
+			if strings.Contains(btn.Text, "Вийти") {
 				foundLeave = true
 			}
 		}
 	}
 	if !foundLeave {
-		t.Errorf("expected 'Вийти з керування' button for co-admin")
+		t.Errorf("expected 'Вийти' button for co-admin")
 	}
 
 	// Delete confirm for creator with no other admins
 	delText := formatGroupDeleteConfirm(groups[0], true, false)
-	if !strings.Contains(delText, "Повне видалення групи") || !strings.Contains(delText, "ІП-21") {
+	if !strings.Contains(delText, "Видалити групу") || !strings.Contains(delText, "ІП-21") {
 		t.Fatalf("unexpected delete text: %s", delText)
 	}
 
 	// Delete confirm for creator with other admins
 	delTransferText := formatGroupDeleteConfirm(groups[0], true, true)
-	if !strings.Contains(delTransferText, "передано одному з них") {
+	if !strings.Contains(delTransferText, "перейдуть іншому адміністратору") {
 		t.Fatalf("unexpected transfer text: %s", delTransferText)
 	}
 
 	// Delete confirm for co-admin
 	delCoText := formatGroupDeleteConfirm(groups[0], false, false)
-	if !strings.Contains(delCoText, "Вихід з керування групою") {
+	if !strings.Contains(delCoText, "Вийти з групи") {
 		t.Fatalf("unexpected co-admin delete text: %s", delCoText)
 	}
 

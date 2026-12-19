@@ -205,6 +205,7 @@ func (b *Bot) onMenu(bot *gotgbot.Bot, ctx *ext.Context) error {
 	case "today":
 		return b.editToDay(bot, cq, nowKyiv())
 	case "settings":
+		_ = b.db.ClearURLPrompt(context.Background(), cq.From.Id)
 		return b.editToSettingsScreen(bot, cq)
 	default:
 		return answerSilently(bot, cq)
@@ -346,6 +347,27 @@ func (b *Bot) onSettings(bot *gotgbot.Bot, ctx *ext.Context) error {
 
 	case action == "back":
 		return b.editToSettingsScreen(bot, cq)
+
+	case action == "urls":
+		_ = b.db.ClearGroupPrompt(reqCtx, cq.From.Id)
+		_ = b.db.ClearURLPrompt(reqCtx, cq.From.Id)
+		user, err := b.resolveUser(reqCtx, cq.From.Id)
+		if err != nil {
+			if errors.Is(err, ErrNotLinked) {
+				_, ansErr := bot.AnswerCallbackQuery(cq.Id, &gotgbot.AnswerCallbackQueryOpts{
+					Text:      "🔒 Спочатку підключи розклад через /start.",
+					ShowAlert: true,
+				})
+				return ansErr
+			}
+			return answerWithError(bot, cq)
+		}
+		lessons, err := b.db.GetUniqueScheduleLessons(reqCtx, user.ID)
+		if err != nil {
+			slog.Error("fetching unique lessons from settings", "error", err, "telegram_id", cq.From.Id)
+			return answerWithError(bot, cq)
+		}
+		return b.applyScreen(bot, cq, formatLessonsMenu(lessons, ""), urlsKeyboard(lessons), true)
 
 	case action == "holidays":
 		_ = b.db.ClearGroupPrompt(reqCtx, cq.From.Id)
@@ -1193,13 +1215,7 @@ func (b *Bot) onGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 			return answerWithError(bot, cq)
 		}
 
-		promptNotice := ""
-		if target.URL != "" {
-			promptNotice = "Поточне посилання: " + target.URL + "\n\nНадішли нове посилання або видали поточне:"
-		} else {
-			promptNotice = "Надішли посилання (Zoom, Meet тощо) у відповідь на це повідомлення:"
-		}
-		text := formatURLPrompt(target.Subject, target.Tag, target.LocationKind, target.URL, promptNotice)
+		text := formatURLPrompt(target.Subject, target.Tag, target.LocationKind, target.URL, "")
 		kb := groupURLPromptKeyboard(parts[0], target.URL != "", hash)
 		return b.applyScreen(bot, cq, text, kb, true)
 
@@ -1426,10 +1442,10 @@ func (b *Bot) onGroup(bot *gotgbot.Bot, ctx *ext.Context) error {
 
 	case strings.HasPrefix(action, "bind_help:"):
 		idStr := strings.TrimPrefix(action, "bind_help:")
-		helpText := "🔗 <b>Як прив'язати цю групу до Telegram-чату:</b>\n\n" +
-			"1. Додай цього бота до свого групового чату.\n" +
-			"2. Напиши в чаті команду <code>/group</code>.\n" +
-			"3. Натисни кнопку налаштування — бот відкриє особисті повідомлення для прив'язки чату."
+		helpText := "🔗 <b>Прив'язати групу до чату</b>\n\n" +
+			"1. Додай бота до чату\n" +
+			"2. Надішли там <code>/group</code>\n" +
+			"3. Натисни кнопку налаштування"
 		kb := groupPromptBackKeyboard(groupCallbackPrefix + "view:" + idStr)
 		return b.applyScreen(bot, cq, helpText, kb, true)
 

@@ -23,9 +23,9 @@ const issuesPageSize = 5
 
 // Every /issues screen is Ukrainian, like the rest of the bot.
 const (
-	issuesDMOnlyText      = "⚠️ Ця команда доступна лише в приватному чаті з ботом."
-	issuesGenericErrText  = "⚠️ Щось пішло не так. Спробуйте ще раз за мить."
-	issuesInterruptedText = "⚠️ <b>Це зайняло забагато часу.</b> Чернетку втрачено через 10 хвилин — нічого не збережено. Можете почати знову нижче.\n\n"
+	issuesDMOnlyText      = "⚠️ Доступно лише в особистих."
+	issuesGenericErrText  = "⚠️ Щось пішло не так. Спробуй ще раз."
+	issuesInterruptedText = "⚠️ <b>Час вийшов.</b> Чернетка втрачена через 10 хв.\n\n"
 )
 
 func issueTypeLabel(t model.IssueType) string {
@@ -113,8 +113,7 @@ func formatIssuesMenu(notice string) string {
 	if notice != "" {
 		b.WriteString(notice)
 	}
-	b.WriteString("Знайшли помилку або маєте ідею? Створіть звернення — команда розбереться з ним тут.\n\n")
-	b.WriteString("Ви можете стежити за всім, що надсилали, — кожне звернення отримує номер і статус.")
+	b.WriteString("Повідом про помилку або запропонуй ідею.")
 	return b.String()
 }
 
@@ -151,7 +150,7 @@ func formatIssueTitlePrompt(t model.IssueType, errorMsg string) string {
 		fmt.Fprintf(&b, "❌ <b>%s</b>\n\n", html.EscapeString(errorMsg))
 	}
 	b.WriteString("<b>Крок 1 з 2 — Заголовок</b>\n")
-	fmt.Fprintf(&b, "Надішліть короткий і зрозумілий заголовок (до %d символів).", issueTitleMaxLen)
+	fmt.Fprintf(&b, "Коротко опиши суть (до %d символів).", issueTitleMaxLen)
 	return b.String()
 }
 
@@ -163,7 +162,7 @@ func formatIssueBodyPrompt(t model.IssueType, title, errorMsg string) string {
 		fmt.Fprintf(&b, "❌ <b>%s</b>\n\n", html.EscapeString(errorMsg))
 	}
 	b.WriteString("<b>Крок 2 з 2 — Опис</b>\n")
-	fmt.Fprintf(&b, "Тепер надішліть деталі: що відбувається, чого ви очікували, як це відтворити (до %d символів).", issueBodyMaxLen)
+	fmt.Fprintf(&b, "Додай деталі або кроки відтворення (до %d символів).", issueBodyMaxLen)
 	return b.String()
 }
 
@@ -187,8 +186,7 @@ func formatIssueCreated(issue model.Issue) string {
 	b.WriteString("✅ <b>Звернення створено</b>\n\n")
 	b.WriteString(issueHeadline(issue))
 	fmt.Fprintf(&b, "\n%s · %s\n\n", issueTypeLabel(issue.Type), issueStatusLabel(issue.Status))
-	b.WriteString("Дякуємо! Команда невдовзі його розгляне.\n")
-	b.WriteString("Перевірити статус можна будь-коли командою /issues.")
+	b.WriteString("Дякуємо! Перевірити статус можна через /issues.")
 	return b.String()
 }
 
@@ -205,7 +203,7 @@ func formatIssueList(issues []model.Issue, page, total int) string {
 	b.WriteString("📋 <b>Мої звернення</b>\n\n")
 
 	if total == 0 {
-		b.WriteString("Ви ще не створили жодного звернення.\nНатисніть <b>«➕ Нове звернення»</b> нижче, щоб повідомити про помилку або запропонувати ідею.")
+		b.WriteString("Звернень ще немає.")
 		return b.String()
 	}
 
@@ -216,9 +214,9 @@ func formatIssueList(issues []model.Issue, page, total int) string {
 
 	pages := (total + issuesPageSize - 1) / issuesPageSize
 	if pages > 1 {
-		fmt.Fprintf(&b, "<i>Сторінка %d з %d · усього звернень: %d</i>", page+1, pages, total)
+		fmt.Fprintf(&b, "<i>Сторінка %d з %d · всього: %d</i>", page+1, pages, total)
 	} else {
-		b.WriteString("Натисніть на звернення, щоб відкрити його.")
+		b.WriteString("Обери звернення:")
 	}
 	return b.String()
 }
@@ -289,10 +287,10 @@ func formatIssueView(issue model.Issue, commentCount int) string {
 
 	switch issue.ThreadState {
 	case model.IssueThreadOpen:
-		fmt.Fprintf(&b, "\n\n💬 Команда розпочала обговорення цього звернення (%d %s).",
+		fmt.Fprintf(&b, "\n\n💬 Обговорення відкрито (%d %s).",
 			commentCount, pluralUA(commentCount, "повідомлення", "повідомлення", "повідомлень"))
 	case model.IssueThreadClosed:
-		fmt.Fprintf(&b, "\n\n🔒 Обговорення цього звернення закрито (%d %s). Його все ще можна читати.",
+		fmt.Fprintf(&b, "\n\n🔒 Обговорення закрито (%d %s).",
 			commentCount, pluralUA(commentCount, "повідомлення", "повідомлення", "повідомлень"))
 	}
 	return b.String()
@@ -326,7 +324,7 @@ func formatIssueDeleteConfirm(issue model.Issue) string {
 	var b strings.Builder
 	b.WriteString("🗑 <b>Видалити це звернення?</b>\n")
 	b.WriteString(issueHeadline(issue))
-	b.WriteString("\n\nЦе назавжди видалить звернення та його обговорення — і для вас, і для команди. Скасувати цю дію неможливо.")
+	b.WriteString("\n\nВидалиться назавжди для тебе і команди. Скасувати цю дію неможливо.")
 	return b.String()
 }
 
@@ -371,7 +369,7 @@ func formatIssueThread(issue model.Issue, comments []model.IssueComment) string 
 	fmt.Fprintf(&b, "\n%s\n\n", issueStatusLabel(issue.Status))
 
 	if issue.ThreadState == model.IssueThreadClosed {
-		b.WriteString("Команда закрила це обговорення. Його ще можна читати, але надсилати нові повідомлення вже не можна.\n\n")
+		b.WriteString("Обговорення закрито. Історію можна читати.\n\n")
 	}
 
 	if len(comments) == 0 {
@@ -391,7 +389,7 @@ func formatIssueThread(issue model.Issue, comments []model.IssueComment) string 
 		c := comments[i]
 		author := "🛠 Команда"
 		if c.AuthorRole == model.IssueCommentUser {
-			author = "👤 Ви"
+			author = "👤 Ти"
 		}
 		head := fmt.Sprintf("%s · <i>%s</i>\n", author, c.CreatedAt.Format("02.01.2006 15:04"))
 		room := budget - renderedLen(head) - len("\n\n")
@@ -442,7 +440,7 @@ func formatIssueReplyPrompt(issue model.Issue, errorMsg string) string {
 	if errorMsg != "" {
 		fmt.Fprintf(&b, "❌ <b>%s</b>\n\n", html.EscapeString(errorMsg))
 	}
-	fmt.Fprintf(&b, "Надішліть відповідь повідомленням (до %d символів). Команда побачить її в цьому зверненні.", model.IssueCommentMaxLen)
+	fmt.Fprintf(&b, "Надішли відповідь (до %d символів).", model.IssueCommentMaxLen)
 	return b.String()
 }
 
@@ -486,12 +484,12 @@ func formatIssueThreadStateNotification(issue model.Issue, _ model.IssueThreadSt
 	if issue.ThreadState == model.IssueThreadClosed {
 		b.WriteString("🔒 <b>Обговорення закрито</b>\n")
 		b.WriteString(issueHeadline(issue))
-		b.WriteString("\n\nКоманда закрила обговорення цього звернення. Історію можна читати, але надсилати нові повідомлення вже не можна.")
+		b.WriteString("\n\nІсторія лишається доступною для читання.")
 		return b.String()
 	}
 	b.WriteString("💬 <b>Обговорення відновлено</b>\n")
 	b.WriteString(issueHeadline(issue))
-	b.WriteString("\n\nКоманда відновила обговорення цього звернення. Ви знову можете відповідати.")
+	b.WriteString("\n\nЗнову можна відповідати.")
 	return b.String()
 }
 

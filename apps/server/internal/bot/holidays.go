@@ -237,16 +237,16 @@ func formatHolidaySummaryInline(periods []model.HolidayPeriod, todayStr string) 
 	}
 	active := findActivePeriod(periods, todayStr)
 	if len(periods) == 1 {
-		s := "🏖 " + html.EscapeString(formatPeriodRange(periods[0]))
+		s := html.EscapeString(formatPeriodRange(periods[0]))
 		if active != nil {
-			s += " <i>(зараз)</i>"
+			s += " <i>(активна)</i>"
 		}
 		return s
 	}
 	if active != nil {
-		return fmt.Sprintf("🏖 %s <i>(зараз; всього: %d)</i>", html.EscapeString(formatPeriodRange(*active)), len(periods))
+		return fmt.Sprintf("%s <i>(активна; всього: %d)</i>", html.EscapeString(formatPeriodRange(*active)), len(periods))
 	}
-	return fmt.Sprintf("🏖 Задано періодів: %d", len(periods))
+	return fmt.Sprintf("%d %s", len(periods), pluralUA(len(periods), "період", "періоди", "періодів"))
 }
 
 func findActivePeriod(periods []model.HolidayPeriod, dateStr string) *model.HolidayPeriod {
@@ -380,7 +380,7 @@ func findHolidayPeriodByShortID(periods []model.HolidayPeriod, shortID string) *
 
 func formatGroupHolidaysMenu(groupName string, periods []model.HolidayPeriod, todayStr, notice string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "🏖 <b>Канікули / пауза розкладу</b>\nГрупа: <b>%s</b>\n\n", html.EscapeString(groupName))
+	fmt.Fprintf(&b, "🏖 <b>Канікули · %s</b>\n\n", html.EscapeString(groupName))
 
 	if notice != "" {
 		b.WriteString(notice)
@@ -388,23 +388,20 @@ func formatGroupHolidaysMenu(groupName string, periods []model.HolidayPeriod, to
 	}
 
 	if len(periods) == 0 {
-		b.WriteString("<i>Періоди паузи не задано — бот працює у звичайному режимі.</i>\n\n" +
-			"Коли поточна дата входить у вказаний період, бот не перевіряє розклад групи, не надсилає сповіщення та показує повідомлення про канікули на /today, /tomorrow, /week.")
+		b.WriteString("<i>Не задано.</i>\n\nУ вказані дати бот не надсилатиме сповіщення й не перевірятиме розклад групи.")
 		return b.String()
 	}
 
-	b.WriteString("Активні та заплановані періоди:\n<blockquote>")
+	b.WriteString("<blockquote>")
 	for _, p := range periods {
 		line := formatPeriodRange(p)
 		if p.ContainsDate(todayStr) {
-			line += " (зараз)"
+			line += " (активна)"
 		}
 		b.WriteString(html.EscapeString(line))
 		b.WriteString("\n")
 	}
-	b.WriteString("</blockquote>\n")
-	b.WriteString("Під час цих дат бот не перевіряє розклад і не надсилає сповіщення в чат.\n\n")
-	b.WriteString("Натисни на період нижче, щоб видалити його:")
+	b.WriteString("</blockquote>\nНатисни на період, щоб видалити:")
 	return b.String()
 }
 
@@ -452,31 +449,31 @@ func groupHolidaysKeyboard(groupID string, periods []model.HolidayPeriod, page i
 		rows = append(rows, []gotgbot.InlineKeyboardButton{prevBtn, nextBtn})
 	}
 
-	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "➕ Додати період", CallbackData: groupCallbackPrefix + "hol_add:" + groupID},
-	})
+	actionRow := []gotgbot.InlineKeyboardButton{
+		{Text: "➕ Додати", CallbackData: groupCallbackPrefix + "hol_add:" + groupID},
+	}
 	if len(periods) > 0 {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "🗑 Очистити всі", CallbackData: groupCallbackPrefix + "hol_clear:" + groupID},
+		actionRow = append(actionRow, gotgbot.InlineKeyboardButton{
+			Text: "🗑 Очистити", CallbackData: groupCallbackPrefix + "hol_clear:" + groupID,
 		})
 	}
+	rows = append(rows, actionRow)
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "◀️ Назад до налаштувань", CallbackData: groupCallbackPrefix + "view:" + groupID},
+		{Text: "◀️ Назад", CallbackData: groupCallbackPrefix + "view:" + groupID},
 	})
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func formatGroupHolidayAddPrompt(groupName, errMsg string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "➕ <b>Додавання періоду паузи</b>\nГрупа: <b>%s</b>\n\n", html.EscapeString(groupName))
+	fmt.Fprintf(&b, "➕ <b>Додати паузу · %s</b>\n\n", html.EscapeString(groupName))
 	if errMsg != "" {
 		fmt.Fprintf(&b, "❌ %s\n\n", errMsg)
 	}
-	b.WriteString("Надішли період або кілька періодів (кожен з нового рядка):\n" +
+	b.WriteString("Надішли дати (по одній на рядок):\n" +
 		"• <code>20.12.2026 - 31.01.2027</code>\n" +
 		"• <code>20.12 - 31.01</code>\n" +
-		"• <code>01.01.2027</code> (один день)\n\n" +
-		"<i>Дати враховуються включно (за київським часом).</i>")
+		"• <code>01.01.2027</code>")
 	return b.String()
 }
 
@@ -490,15 +487,15 @@ func groupHolidayAddKeyboard(groupID string) gotgbot.InlineKeyboardMarkup {
 
 func formatUserHolidaysMenu(periods []model.HolidayPeriod, todayStr, notice string) string {
 	var b strings.Builder
-	b.WriteString("<b>Пауза на канікули</b>\n\n")
+	b.WriteString("🏖 <b>Пауза сповіщень</b>\n\n")
 	if notice != "" {
 		b.WriteString(notice)
 		b.WriteString("\n\n")
 	}
-	b.WriteString("<i>Необов'язково: особистий розклад з my.kpi.ua вже не містить занять на канікулах. Ця опція потрібна лише щоб повністю вимкнути сповіщення в особисті на вибрані дати.</i>\n\n")
+	b.WriteString("<i>Вимикає нагадування у вибрані дати.</i>\n\n")
 
 	if len(periods) == 0 {
-		b.WriteString("<i>Періоди не задано.</i>")
+		b.WriteString("<i>Не задано.</i>")
 		return b.String()
 	}
 
@@ -506,13 +503,12 @@ func formatUserHolidaysMenu(periods []model.HolidayPeriod, todayStr, notice stri
 	for _, p := range periods {
 		line := formatPeriodRange(p)
 		if p.ContainsDate(todayStr) {
-			line += " (зараз)"
+			line += " (активна)"
 		}
 		b.WriteString(html.EscapeString(line))
 		b.WriteString("\n")
 	}
-	b.WriteString("</blockquote>\n")
-	b.WriteString("Натисни на період нижче, щоб видалити його:")
+	b.WriteString("</blockquote>\nНатисни на період, щоб видалити:")
 	return b.String()
 }
 
@@ -560,14 +556,15 @@ func userHolidaysKeyboard(periods []model.HolidayPeriod, page int) gotgbot.Inlin
 		rows = append(rows, []gotgbot.InlineKeyboardButton{prevBtn, nextBtn})
 	}
 
-	rows = append(rows, []gotgbot.InlineKeyboardButton{
-		{Text: "➕ Додати період", CallbackData: "settings:hol_add"},
-	})
+	actionRow := []gotgbot.InlineKeyboardButton{
+		{Text: "➕ Додати", CallbackData: "settings:hol_add"},
+	}
 	if len(periods) > 0 {
-		rows = append(rows, []gotgbot.InlineKeyboardButton{
-			{Text: "🗑 Очистити всі", CallbackData: "settings:hol_clear"},
+		actionRow = append(actionRow, gotgbot.InlineKeyboardButton{
+			Text: "🗑 Очистити", CallbackData: "settings:hol_clear",
 		})
 	}
+	rows = append(rows, actionRow)
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
 		{Text: "◀️ Назад", CallbackData: "settings:back"},
 	})
@@ -576,14 +573,14 @@ func userHolidaysKeyboard(periods []model.HolidayPeriod, page int) gotgbot.Inlin
 
 func formatUserHolidayAddPrompt(errMsg string) string {
 	var b strings.Builder
-	b.WriteString("<b>Додати період паузи</b>\n\n")
+	b.WriteString("➕ <b>Додати паузу</b>\n\n")
 	if errMsg != "" {
 		fmt.Fprintf(&b, "❌ %s\n\n", errMsg)
 	}
-	b.WriteString("Надішли період або кілька періодів (кожен з нового рядка):\n" +
+	b.WriteString("Надішли дати (по одній на рядок):\n" +
 		"• <code>20.12.2026 - 31.01.2027</code>\n" +
 		"• <code>20.12 - 31.01</code>\n" +
-		"• <code>01.01.2027</code> (один день)")
+		"• <code>01.01.2027</code>")
 	return b.String()
 }
 
