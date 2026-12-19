@@ -73,8 +73,8 @@ func (d *Dispatcher) Dispatch(ctx context.Context, now time.Time) (DispatchResul
 	dateStr := todayUTC.Format("2006-01-02")
 	isoDay := engine.ISODay(todayUTC)
 
-	// 1. Dispatch Personal User Alerts
-	users, err := d.db.GetUsersWithNotifications(ctx)
+	// 1. Dispatch Personal User Alerts (skipping users inside a configured holiday period)
+	users, err := d.db.GetUsersWithNotificationsOnDate(ctx, dateStr)
 	if err != nil {
 		slog.Error("getting users with notifications", "error", err)
 	} else {
@@ -133,8 +133,9 @@ func (d *Dispatcher) Dispatch(ctx context.Context, now time.Time) (DispatchResul
 		}
 	}
 
-	// 2. Dispatch Group Chat Alerts
-	groups, err := d.db.GetActiveBotGroupsWithNotifications(ctx)
+	// 2. Dispatch Group Chat Alerts (skipping groups inside a configured holiday period
+	// before any Campus API calls are made)
+	groups, err := d.db.GetActiveBotGroupsWithNotificationsOnDate(ctx, dateStr)
 	if err != nil {
 		slog.Error("getting active bot groups with notifications", "error", err)
 	} else if len(groups) > 0 && d.campus != nil {

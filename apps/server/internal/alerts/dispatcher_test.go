@@ -567,3 +567,96 @@ func TestDispatcherDeletesUnreplacedPreLessonAlert(t *testing.T) {
 	}
 	assertDeleted(t, sender, deletedMsg{ChatID: 333444, MessageID: 1})
 }
+
+func TestDispatcherHolidaySuppression(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "test_alerts_holiday.db")
+	if err := storage.Migrate(dbPath); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	db, err := storage.Open(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+
+	loc, _ := time.LoadLocation("Europe/Kyiv")
+	if loc == nil {
+		loc = time.FixedZone("EEST", 3*3600)
+	}
+
+	// Create a bound group with NO campus cache seeded at all. If Dispatch
+	// tried to check the group's schedule during a holiday period, it would
+	// hit the offline network and log an error (or send if cached).
+	chatID := int64(-100999)
+	group, err := db.CreateBotGroup(ctx, 1, 9999, "ІП-21", "ФІОТ", &chatID, "ІП-21")
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if _, err := db.AddGroupHolidayPeriods(ctx, group.ID, []model.HolidayPeriod{
+		{StartDate: "2026-12-20", EndDate: "2027-01-31"},
+	}); err != nil {
+		t.Fatalf("add group holiday: %v", err)
+	}
+
+	// Create a personal user with lessons on Dec 21 and a holiday period covering Dec 21.
+	user, err := db.UpsertUser(ctx, 777888, nil, nil)
+	if err != nil {
+		t.Fatalf("upsert user: %v", err)
+	}
+	lessonDate := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	if err := db.ReplaceLessons(ctx, user.ID, []model.Lesson{
+		{
+			ID:          uuid.New(),
+			UserID:      user.ID,
+			Date:        lessonDate,
+			Week:        1,
+			Day:         1,
+			StartTime:   "10:25:00",
+			EndTime:     "12:00:00",
+			Subject:     "Алгоритми",
+			SubjectNorm: "алгоритми",
+			Tag:         "lec",
+			IsRecurring: true,
+		},
+	}, model.EnrichmentFull, nil); err != nil {
+		t.Fatalf("replace lessons: %v", err)
+	}
+
+	sender := &mockSender{}
+	// Unseeded campus client proves zero Campus API checks occur for paused groups.
+	d := alerts.NewDispatcher(db, campus.NewClient(db), sender)
+
+	// Record a pre-existing live "at_start" alert for the user to verify cleanup still runs during holidays.
+	if err := db.RecordAlertSent(ctx, "user", user.ID.String(), "2026-12-20", "18:30:00", model.AlertAtStart, user.TelegramID, 55); err != nil {
+		t.Fatalf("record previous alert: %v", err)
+	}
+
+	if _, err := db.AddUserHolidayPeriods(ctx, user.ID, []model.HolidayPeriod{
+		{StartDate: "2026-12-21", EndDate: "2026-12-21"},
+	}); err != nil {
+		t.Fatalf("add user holiday: %v", err)
+	}
+
+	// During holiday: 0 alerts sent, previous live alert still deleted.
+	res, err := d.Dispatch(ctx, time.Date(2026, 12, 21, 10, 15, 0, 0, loc))
+	if err != nil {
+		t.Fatalf("dispatch during holiday: %v", err)
+	}
+	if res.PersonalAlertsSent != 0 || res.GroupAlertsSent != 0 || len(sender.sentMessages) != 0 {
+		t.Fatalf("expected 0 alerts during holiday, got %+v (sent: %d)", res, len(sender.sentMessages))
+	}
+	assertDeleted(t, sender, deletedMsg{ChatID: user.TelegramID, MessageID: 55})
+
+	// Clear user holiday period -> personal alert fires normally while group remains paused.
+	if err := db.ClearUserHolidayPeriods(ctx, user.ID); err != nil {
+		t.Fatalf("clear user holiday: %v", err)
+	}
+	res, err = d.Dispatch(ctx, time.Date(2026, 12, 21, 10, 15, 0, 0, loc))
+	if err != nil {
+		t.Fatalf("dispatch after clearing user holiday: %v", err)
+	}
+	if res.PersonalAlertsSent != 1 || res.GroupAlertsSent != 0 {
+		t.Fatalf("expected 1 personal and 0 group alerts, got %+v", res)
+	}
+}

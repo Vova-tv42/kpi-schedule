@@ -846,7 +846,7 @@ func groupListKeyboard(groups []model.BotGroup) gotgbot.InlineKeyboardMarkup {
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func formatGroupConfig(g model.BotGroup, notice string, isCreator bool) string {
+func formatGroupConfig(g model.BotGroup, notice string, isCreator bool, holidays ...model.HolidayPeriod) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "⚙️ <b>Налаштування групи: %s</b>\n\n", html.EscapeString(g.AcademicGroupName))
 
@@ -884,6 +884,8 @@ func formatGroupConfig(g model.BotGroup, notice string, isCreator bool) string {
 		b.WriteString("• <b>Сповіщення про пари:</b> 🔕 Вимкнено\n")
 	}
 
+	fmt.Fprintf(&b, "• <b>Канікули / пауза:</b> %s\n", formatHolidaySummaryInline(holidays, nowKyiv().Format("2006-01-02")))
+
 	return b.String()
 }
 
@@ -903,6 +905,9 @@ func groupConfigKeyboard(g model.BotGroup, isCreator bool) gotgbot.InlineKeyboar
 	}
 	rows = append(rows, []gotgbot.InlineKeyboardButton{
 		{Text: toggleNotifyText, CallbackData: groupCallbackPrefix + "toggle_notify:" + idStr},
+	})
+	rows = append(rows, []gotgbot.InlineKeyboardButton{
+		{Text: "🏖 Канікули / пауза", CallbackData: groupCallbackPrefix + "holidays:" + idStr},
 	})
 	if isCreator {
 		rows = append(rows, []gotgbot.InlineKeyboardButton{
@@ -1185,7 +1190,7 @@ func groupURLPromptKeyboard(groupID string, hasExistingURL bool, hash string) go
 	return gotgbot.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
-func formatUserSettings(user model.User) string {
+func formatUserSettings(user model.User, holidays ...model.HolidayPeriod) string {
 	var b strings.Builder
 	b.WriteString("⚙️ <b>Особисті налаштування</b>\n\n")
 	if user.NotificationsEnabled {
@@ -1199,10 +1204,20 @@ func formatUserSettings(user model.User) string {
 	} else {
 		b.WriteString("• <b>Захист персонального розкладу:</b> 🔓 Вимкнено\n<i>Будь-хто в групі може натиснути кнопки під повідомленням з твоїм розкладом (/me_today, /me_tomorrow, /me_week) — тоді повідомлення покаже розклад того, хто натиснув.</i>")
 	}
+	if len(holidays) > 0 {
+		todayStr := nowKyiv().Format("2006-01-02")
+		if active := findActivePeriod(holidays, todayStr); active != nil {
+			fmt.Fprintf(&b, "\n\n<i>Пауза розкладу: %s (зараз)</i>", html.EscapeString(formatPeriodRange(*active)))
+		} else if len(holidays) == 1 {
+			fmt.Fprintf(&b, "\n\n<i>Пауза розкладу: %s</i>", html.EscapeString(formatPeriodRange(holidays[0])))
+		} else {
+			fmt.Fprintf(&b, "\n\n<i>Пауза розкладу: задано періодів — %d</i>", len(holidays))
+		}
+	}
 	return b.String()
 }
 
-func userSettingsKeyboard(user model.User) gotgbot.InlineKeyboardMarkup {
+func userSettingsKeyboard(user model.User, holidays ...model.HolidayPeriod) gotgbot.InlineKeyboardMarkup {
 	notifyText := "🔔 Сповіщення: Увімкнено"
 	if !user.NotificationsEnabled {
 		notifyText = "🔕 Сповіщення: Вимкнено"
@@ -1211,10 +1226,15 @@ func userSettingsKeyboard(user model.User) gotgbot.InlineKeyboardMarkup {
 	if user.ScheduleLocked {
 		lockText = "🔒 Захист розкладу: Увімкнено"
 	}
+	pauseText := "Пауза на канікули"
+	if len(holidays) > 0 {
+		pauseText = fmt.Sprintf("Пауза на канікули (%d)", len(holidays))
+	}
 	return gotgbot.InlineKeyboardMarkup{
 		InlineKeyboard: [][]gotgbot.InlineKeyboardButton{
 			{{Text: notifyText, CallbackData: "settings:toggle_notify"}},
 			{{Text: lockText, CallbackData: "settings:toggle_lock"}},
+			{{Text: pauseText, CallbackData: "settings:holidays"}},
 			{{Text: "◀️ Назад", CallbackData: menuCallbackData("back")}},
 		},
 	}

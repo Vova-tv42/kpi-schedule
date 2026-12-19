@@ -122,6 +122,36 @@ func (db *DB) GetUsersWithNotifications(ctx context.Context) ([]model.User, erro
 	return users, rows.Err()
 }
 
+// GetUsersWithNotificationsOnDate returns all users who have lesson
+// notifications enabled and no holiday period covering dateStr (YYYY-MM-DD,
+// Europe/Kyiv).
+func (db *DB) GetUsersWithNotificationsOnDate(ctx context.Context, dateStr string) ([]model.User, error) {
+	rows, err := db.SQL.QueryContext(ctx, `
+		SELECT `+userColumns+`
+		FROM users
+		WHERE notifications_enabled = 1
+		  AND NOT EXISTS (
+		      SELECT 1 FROM user_holiday_periods p
+		      WHERE p.user_id = users.id
+		        AND ? BETWEEN p.start_date AND p.end_date
+		  )
+	`, dateStr)
+	if err != nil {
+		return nil, fmt.Errorf("querying users with notifications on date: %w", err)
+	}
+	defer rows.Close()
+
+	var users []model.User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
 // DeleteUser removes the user and, via ON DELETE CASCADE, their schedule state and lessons.
 func (db *DB) DeleteUser(ctx context.Context, id uuid.UUID) error {
 	res, err := db.SQL.ExecContext(ctx, `DELETE FROM users WHERE id = ?`, id)
